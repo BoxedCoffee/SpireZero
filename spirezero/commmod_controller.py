@@ -1,0 +1,374 @@
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, TextIO
+
+import numpy as np
+
+from spirezero.action_mask import DEFAULT_ACTION_SPACE_CONFIG, ActionSpaceConfig, get_legal_action_mask
+
+
+JsonDict = dict[str, Any]
+
+
+@dataclass(slots=True)
+class SmokeTestStats:
+    steps: int = 0
+    stalls: int = 0
+    errors: int = 0
+
+
+class CommModController:
+    def __init__(
+        self,
+        *,
+        cfg: ActionSpaceConfig = DEFAULT_ACTION_SPACE_CONFIG,
+        stdin: TextIO | None = None,
+        stdout: TextIO | None = None,
+        log_path: str | Path | None = None,
+        stall_repeat_threshold: int = 8,
+    ) -> None:
+        self._cfg = cfg
+        self._stdin = stdin if stdin is not None else sys.stdin
+        self._stdout = stdout if stdout is not None else sys.stdout
+
+        if log_path is None:
+            log_path = Path(__file__).resolve().parents[1] / "logs" / "smoke_test.jsonl"
+        self._log_path = Path(log_path)
+        self._log_path.parent.mkdir(parents=True, exist_ok=True)
+
+        self._stall_repeat_threshold = stall_repeat_threshold
+
+    def prepare_obs_v1(self, message: JsonDict) -> JsonDict | None:
+        if not bool(message.get("in_game", False)):
+            return None
+        game_state = message.get("game_state")
+        if not isinstance(game_state, dict):
+            return None
+
+        available_commands = message.get("available_commands")
+        if not isinstance(available_commands, list):
+            available_commands = []
+        game_state["available_commands"] = available_commands
+
+        combat_state = game_state.get("combat_state")
+        if isinstance(combat_state, dict):
+            if "cards_played_this_turn" not in combat_state or not isinstance(
+                combat_state.get("cards_played_this_turn"), int
+            ):
+                combat_state["cards_played_this_turn"] = 3
+
+        return game_state
+
+    def action_index_to_command(self, action_index: int, obs_v1: JsonDict) -> str:
+        cfg = self._cfg
+
+        available = {
+            str(c).strip().lower()
+            for c in (obs_v1.get("available_commands") or [])
+            if isinstance(c, str)
+        }
+
+        play_size = cfg.max_hand * cfg.num_targets
+        potion_size = cfg.max_potions * cfg.num_targets
+
+        if cfg.play_card_offset <= action_index < (cfg.play_card_offset + play_size):
+            rel = action_index - cfg.play_card_offset
+            hand_idx = rel // cfg.num_targets
+            target_idx = rel % cfg.num_targets
+            card_index_1b = hand_idx + 1
+            if target_idx == cfg.NO_TARGET:
+                return f"PLAY {card_index_1b}"
+            return f"PLAY {card_index_1b} {target_idx - 1}"
+
+        if cfg.use_potion_offset <= action_index < (cfg.use_potion_offset + potion_size):
+            rel = action_index - cfg.use_potion_offset
+            potion_slot = rel // cfg.num_targets
+            target_idx = rel % cfg.num_targets
+            if target_idx == cfg.NO_TARGET:
+                return f"POTION USE {potion_slot}"
+            return f"POTION USE {potion_slot} {target_idx - 1}"
+
+        if action_index == cfg.end_turn_index:
+            if "end" in available:
+                return "END"
+            return self._cancel_command(available)
+
+        if cfg.map_offset <= action_index < (cfg.map_offset + cfg.max_map_nodes):
+            return f"CHOOSE {action_index - cfg.map_offset}"
+
+        if cfg.event_offset <= action_index < (cfg.event_offset + cfg.max_event_options):
+            return f"CHOOSE {action_index - cfg.event_offset}"
+
+        if cfg.card_reward_offset <= action_index < (cfg.card_reward_offset + cfg.max_card_reward):
+            return f"CHOOSE {action_index - cfg.card_reward_offset}"
+
+        if action_index == cfg.card_reward_bowl_index:
+            cards = (obs_v1.get("screen_state") or {}).get("cards") or []
+            if isinstance(cards, list):
+                return f"CHOOSE {len(cards)}"
+            return "STATE"
+
+        if action_index == cfg.card_reward_skip_index:
+            return self._cancel_command(available)
+
+        if cfg.boss_relic_offset <= action_index < (cfg.boss_relic_offset + cfg.max_boss_relics):
+            return f"CHOOSE {action_index - cfg.boss_relic_offset}"
+
+        if action_index == cfg.boss_relic_skip_index:
+            return self._cancel_command(available)
+
+        if cfg.shop_buy_card_offset <= action_index < (cfg.shop_buy_card_offset + cfg.max_shop_cards):
+            idx = action_index - cfg.shop_buy_card_offset
+            choose_idx = self._shop_choose_index(obs_v1, section="cards", item_index=idx)
+            return f"CHOOSE {choose_idx}" if choose_idx is not None else "STATE"
+
+        if cfg.shop_buy_relic_offset <= action_index < (cfg.shop_buy_relic_offset + cfg.max_shop_relics):
+            idx = action_index - cfg.shop_buy_relic_offset
+            choose_idx = self._shop_choose_index(obs_v1, section="relics", item_index=idx)
+            return f"CHOOSE {choose_idx}" if choose_idx is not None else "STATE"
+
+        if cfg.shop_buy_potion_offset <= action_index < (cfg.shop_buy_potion_offset + cfg.max_shop_potions):
+            idx = action_index - cfg.shop_buy_potion_offset
+            choose_idx = self._shop_choose_index(obs_v1, section="potions", item_index=idx)
+            return f"CHOOSE {choose_idx}" if choose_idx is not None else "STATE"
+
+        if action_index == cfg.shop_purge_index:
+            choose_idx = self._shop_choose_index(obs_v1, section="purge", item_index=0)
+            return f"CHOOSE {choose_idx}" if choose_idx is not None else "STATE"
+
+        if cfg.campfire_offset <= action_index < (cfg.campfire_offset + 6):
+            return self._campfire_command(action_index, obs_v1, available)
+
+        if cfg.combat_reward_offset <= action_index < (cfg.combat_reward_offset + cfg.max_combat_rewards):
+            return f"CHOOSE {action_index - cfg.combat_reward_offset}"
+
+        if action_index == cfg.combat_reward_proceed_index:
+            if available.intersection({"proceed", "confirm"}):
+                return "PROCEED"
+            return self._cancel_command(available)
+
+        if cfg.grid_select_offset <= action_index < (cfg.grid_select_offset + cfg.max_grid_cards):
+            return f"CHOOSE {action_index - cfg.grid_select_offset}"
+
+        if action_index == cfg.grid_confirm_index:
+            if available.intersection({"proceed", "confirm"}):
+                return "PROCEED"
+            return "STATE"
+
+        if cfg.generic_choose_offset <= action_index < (cfg.generic_choose_offset + cfg.max_generic_choices):
+            return f"CHOOSE {action_index - cfg.generic_choose_offset}"
+
+        return "STATE"
+
+    async def run_smoke_test(self, steps: int = 1000) -> SmokeTestStats:
+        stats = SmokeTestStats()
+        last_hash: str | None = None
+        repeat = 0
+
+        for _ in range(steps):
+            message = await self._read_next_message()
+            if message is None:
+                break
+
+            state_hash = self._hash_message(message)
+            if state_hash == last_hash:
+                repeat += 1
+            else:
+                last_hash = state_hash
+                repeat = 0
+
+            error = message.get("error")
+            if isinstance(error, str) and error:
+                stats.errors += 1
+                self._log({"t": time.time(), "kind": "error", "error": error, "message": message})
+                self.send_command("STATE")
+                continue
+
+            if not bool(message.get("ready_for_command", False)):
+                continue
+
+            obs_v1 = self.prepare_obs_v1(message)
+            if obs_v1 is None:
+                self.send_command("STATE")
+                continue
+
+            mask = get_legal_action_mask(obs_v1)
+            legal = np.flatnonzero(mask)
+            if legal.size == 0:
+                stats.stalls += 1
+                self._log({"t": time.time(), "kind": "no_legal", "message": message})
+                self.send_command(self._recovery_command(obs_v1))
+                continue
+
+            if repeat >= self._stall_repeat_threshold:
+                stats.stalls += 1
+                self._log({"t": time.time(), "kind": "stall", "repeat": repeat, "message": message})
+                self.send_command(self._recovery_command(obs_v1))
+                continue
+
+            action_index = int(np.random.choice(legal))
+            command = self.action_index_to_command(action_index, obs_v1)
+            self._log({"t": time.time(), "kind": "step", "action": action_index, "command": command})
+            self.send_command(command)
+            stats.steps += 1
+
+        return stats
+
+    def send_command(self, command: str) -> None:
+        self._stdout.write(command.strip() + "\n")
+        self._stdout.flush()
+
+    async def _read_next_message(self) -> JsonDict | None:
+        line = await asyncio.to_thread(self._stdin.readline)
+        if line == "":
+            return None
+        raw = line.strip()
+        if not raw:
+            return None
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError:
+            self._log({"t": time.time(), "kind": "bad_json", "raw": raw})
+            return None
+        if not isinstance(data, dict):
+            return None
+        return data
+
+    def _hash_message(self, message: JsonDict) -> str:
+        payload = {
+            "available_commands": message.get("available_commands"),
+            "ready_for_command": message.get("ready_for_command"),
+            "in_game": message.get("in_game"),
+            "game_state": message.get("game_state"),
+            "error": message.get("error"),
+        }
+        raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        return hashlib.blake2b(raw, digest_size=8).hexdigest()
+
+    def _cancel_command(self, available: set[str]) -> str:
+        if "skip" in available:
+            return "SKIP"
+        if "leave" in available:
+            return "LEAVE"
+        if "return" in available:
+            return "RETURN"
+        if "cancel" in available:
+            return "CANCEL"
+        return "RETURN"
+
+    def _recovery_command(self, obs_v1: JsonDict) -> str:
+        available = {
+            str(c).strip().lower()
+            for c in (obs_v1.get("available_commands") or [])
+            if isinstance(c, str)
+        }
+        if available.intersection({"proceed", "confirm"}):
+            return "PROCEED"
+        if available.intersection({"skip", "leave", "return", "cancel"}):
+            return self._cancel_command(available)
+        return "STATE"
+
+    def _campfire_command(self, action_index: int, obs_v1: JsonDict, available: set[str]) -> str:
+        screen_state = obs_v1.get("screen_state") or {}
+        rest_options = screen_state.get("rest_options")
+        if not isinstance(rest_options, list):
+            return "STATE"
+
+        rel = action_index - self._cfg.campfire_offset
+        if rel == 0:
+            name = "rest"
+        elif rel == 1:
+            name = "smith"
+        elif rel == 2:
+            name = "recall"
+        elif rel == 3:
+            name = "dig"
+        elif rel == 4:
+            name = "lift"
+        else:
+            name = "toke"
+
+        try:
+            choice_idx = [str(o).strip().lower() for o in rest_options].index(name)
+        except ValueError:
+            return "STATE"
+        return f"CHOOSE {choice_idx}"
+
+    def _shop_choose_index(self, obs_v1: JsonDict, *, section: str, item_index: int) -> int | None:
+        screen_state = obs_v1.get("screen_state") or {}
+        gold = int(obs_v1.get("gold", 0) or 0)
+
+        purge_available = bool(screen_state.get("purge_available", False))
+        purge_cost = screen_state.get("purge_cost")
+        purge_included = purge_available and isinstance(purge_cost, int) and purge_cost <= gold
+
+        choose_idx = 0
+        if purge_included:
+            if section == "purge":
+                return 0
+            choose_idx = 1
+
+        cards = screen_state.get("cards") or []
+        affordable_cards = [
+            (i, c)
+            for i, c in enumerate(cards)
+            if isinstance(c, dict) and isinstance(c.get("price"), int) and c["price"] <= gold
+        ]
+        if section == "cards":
+            count_before = sum(1 for i, _ in affordable_cards if i < item_index)
+            is_item_affordable = any(i == item_index for i, _ in affordable_cards)
+            if not is_item_affordable:
+                return None
+            return choose_idx + count_before
+        choose_idx += len(affordable_cards)
+
+        relics = screen_state.get("relics") or []
+        affordable_relics = [
+            (i, r)
+            for i, r in enumerate(relics)
+            if isinstance(r, dict) and isinstance(r.get("price"), int) and r["price"] <= gold
+        ]
+        if section == "relics":
+            count_before = sum(1 for i, _ in affordable_relics if i < item_index)
+            is_item_affordable = any(i == item_index for i, _ in affordable_relics)
+            if not is_item_affordable:
+                return None
+            return choose_idx + count_before
+        choose_idx += len(affordable_relics)
+
+        potions = screen_state.get("potions") or []
+        affordable_potions = [
+            (i, p)
+            for i, p in enumerate(potions)
+            if isinstance(p, dict) and isinstance(p.get("price"), int) and p["price"] <= gold
+        ]
+        if section == "potions":
+            count_before = sum(1 for i, _ in affordable_potions if i < item_index)
+            is_item_affordable = any(i == item_index for i, _ in affordable_potions)
+            if not is_item_affordable:
+                return None
+            return choose_idx + count_before
+
+        return None
+
+    def _log(self, record: JsonDict) -> None:
+        with self._log_path.open("ab") as f:
+            f.write(json.dumps(record, separators=(",", ":")).encode("utf-8"))
+            f.write(b"\n")
+
+
+async def _main() -> None:
+    controller = CommModController()
+    controller.send_command("ready")
+    await controller.run_smoke_test(steps=int(sys.argv[1]) if len(sys.argv) > 1 else 1000)
+
+
+if __name__ == "__main__":
+    asyncio.run(_main())

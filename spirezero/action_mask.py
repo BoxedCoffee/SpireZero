@@ -274,7 +274,7 @@ def get_legal_action_mask(obs_v1: dict[str, Any]) -> np.ndarray:
         return mask
 
     if screen_type == "COMBAT_REWARD":
-        _mask_combat_reward(mask, cfg, obs_v1, screen_state, relic_ids)
+        _mask_combat_reward(mask, cfg, obs_v1, screen_state, relic_ids, available_commands_set)
         return mask
 
     if screen_type == "GRID":
@@ -371,6 +371,9 @@ def _mask_combat(
 
 
 def _mask_map(mask: np.ndarray, cfg: ActionSpaceConfig, screen_state: dict[str, Any]) -> None:
+    if bool(screen_state.get("boss_available", False)):
+        mask[cfg.map_index(0)] = True
+        return
     next_nodes = screen_state.get("next_nodes") or []
     max_nodes = min(len(next_nodes), cfg.max_map_nodes)
     for i in range(max_nodes):
@@ -489,6 +492,7 @@ def _mask_combat_reward(
     obs: dict[str, Any],
     screen_state: dict[str, Any],
     relic_ids: set[str],
+    available_commands_set: set[str],
 ) -> None:
     rewards = screen_state.get("rewards") or []
     sozu_active = _has_id(relic_ids, "Sozu")
@@ -501,8 +505,7 @@ def _mask_combat_reward(
             continue
         mask[cfg.combat_reward_index(i)] = True
 
-    choice_list = obs.get("choice_list")
-    if isinstance(choice_list, list) and any(str(c).strip().lower() == "proceed" for c in choice_list):
+    if available_commands_set.intersection({"proceed", "confirm"}):
         mask[cfg.combat_reward_proceed_index] = True
 
 
