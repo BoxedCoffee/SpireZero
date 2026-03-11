@@ -20,3 +20,5 @@ rollouts/
 
 .DS_Store
 Thumbs.db
+
+external/
