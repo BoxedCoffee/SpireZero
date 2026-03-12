@@ -37,8 +37,6 @@ _VOLATILE_KEYS: frozenset[str] = frozenset(
         "click",
         "clicked",
         "mouse",
-        "x",
-        "y",
     }
 )
 
