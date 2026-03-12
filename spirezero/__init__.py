@@ -1,9 +1,12 @@
 
 from spirezero.commmod_controller import CommModController
+from spirezero.conquer_env import ConquerSimEnv, make_sim
 from spirezero.fixtures import FixtureExtractor, TransitionFixture, normalize_and_hash
 
 __all__ = [
     "CommModController",
+    "ConquerSimEnv",
+    "make_sim",
     "FixtureExtractor",
     "TransitionFixture",
     "normalize_and_hash",
