@@ -181,6 +181,8 @@ class CommModController:
         repeat = 0
 
         start_sent = False
+        last_start_time = 0.0
+        last_in_game = False
         pending: dict[str, Any] | None = None
 
         while stats.steps < steps:
@@ -213,6 +215,11 @@ class CommModController:
             in_game = bool(message.get("in_game", False))
             obs_v1 = self.prepare_obs_v1(message)
 
+            if last_in_game and (not in_game):
+                start_sent = False
+
+            last_in_game = in_game
+
             if pending is not None and obs_v1 is not None:
                 pending["next_obs_v1"] = obs_v1
                 pending["next_obs_hash"] = None
@@ -226,8 +233,10 @@ class CommModController:
                     for c in (message.get("available_commands") or [])
                     if isinstance(c, str)
                 }
-                if (not start_sent) and ("start" in available):
+                now = time.time()
+                if ("start" in available) and ((not start_sent) or ((now - last_start_time) > 10.0)):
                     start_sent = True
+                    last_start_time = now
                     player_class = str(
                         obs_v1.get("player_class")
                         if isinstance(obs_v1, dict)
