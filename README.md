@@ -20,3 +20,15 @@ Updates `ModTheSpire`, `BaseMod`, and `SuperFastMode` from GitHub Releases:
 ```bat
 python scripts\update_sts_mods.py
 ```
+
+## Preflight checks
+
+```bat
+python scripts\check_sts_install.py
+```
+
+## Configure CommunicationMod command
+
+```bat
+python scripts\configure_communicationmod.py
+```
