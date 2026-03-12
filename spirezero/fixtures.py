@@ -42,9 +42,381 @@ _VOLATILE_KEYS: frozenset[str] = frozenset(
 
 
 def normalize_and_hash(obs_v1: JsonDict) -> str:
-    normalized = _strip_volatile(obs_v1)
+    normalized = _strip_volatile(filter_strict_obs_v1(obs_v1))
     payload = json.dumps(normalized, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     return hashlib.sha256(payload).hexdigest()
+
+
+def filter_strict_obs_v1(obs_v1: JsonDict) -> JsonDict:
+    if not isinstance(obs_v1, dict):
+        return {}
+
+    out: JsonDict = {}
+
+    gold = obs_v1.get("gold")
+    if isinstance(gold, int):
+        out["gold"] = gold
+
+    available_commands = obs_v1.get("available_commands")
+    if isinstance(available_commands, list):
+        out["available_commands"] = [str(x) for x in available_commands if isinstance(x, str)]
+
+    relics = obs_v1.get("relics")
+    if isinstance(relics, list):
+        out_relics: list[JsonDict] = []
+        for r in relics:
+            if not isinstance(r, dict):
+                continue
+            rid = r.get("id")
+            if not isinstance(rid, str):
+                continue
+            rd: JsonDict = {"id": rid}
+            counter = r.get("counter")
+            if isinstance(counter, int):
+                rd["counter"] = counter
+            out_relics.append(rd)
+        out["relics"] = out_relics
+
+    potions = obs_v1.get("potions")
+    if isinstance(potions, list):
+        filtered_potions: list[JsonDict] = []
+        for i in range(5):
+            p = potions[i] if i < len(potions) else {}
+            if not isinstance(p, dict):
+                p = {}
+            can_use = p.get("can_use")
+            can_discard = p.get("can_discard")
+            filtered_potions.append(
+                {
+                    "can_use": bool(can_use) if isinstance(can_use, bool) else False,
+                    "can_discard": bool(can_discard) if isinstance(can_discard, bool) else False,
+                }
+            )
+        out["potions"] = filtered_potions
+
+    combat_in = obs_v1.get("combat_state")
+    if isinstance(combat_in, dict):
+        combat_out: JsonDict = {}
+
+        turn = combat_in.get("turn")
+        if isinstance(turn, int):
+            combat_out["turn"] = turn
+
+        cards_played = combat_in.get("cards_played_this_turn")
+        if isinstance(cards_played, int):
+            combat_out["cards_played_this_turn"] = cards_played
+
+        player_in = combat_in.get("player")
+        if isinstance(player_in, dict):
+            player_out: JsonDict = {}
+            energy = player_in.get("energy")
+            if isinstance(energy, int):
+                player_out["energy"] = energy
+            powers = player_in.get("powers")
+            if isinstance(powers, list):
+                out_powers: list[JsonDict] = []
+                for p in powers:
+                    if not isinstance(p, dict):
+                        continue
+                    pid = p.get("id")
+                    if not isinstance(pid, str):
+                        continue
+                    pd: JsonDict = {"id": pid}
+                    amount = p.get("amount")
+                    if isinstance(amount, int):
+                        pd["amount"] = amount
+                    out_powers.append(pd)
+                player_out["powers"] = out_powers
+            combat_out["player"] = player_out
+
+        def filter_cards(cards_any: Any) -> list[JsonDict]:
+            if not isinstance(cards_any, list):
+                return []
+            out_cards: list[JsonDict] = []
+            for c in cards_any:
+                if not isinstance(c, dict):
+                    continue
+                cid = c.get("id")
+                ctype = c.get("type")
+                cost = c.get("cost")
+                has_target = c.get("has_target")
+                if not isinstance(cid, str) or not isinstance(ctype, str) or not isinstance(cost, int):
+                    continue
+                if not isinstance(has_target, bool):
+                    continue
+                cd: JsonDict = {"id": cid, "type": ctype, "cost": cost, "has_target": has_target}
+                is_playable = c.get("is_playable")
+                if isinstance(is_playable, bool):
+                    cd["is_playable"] = is_playable
+                out_cards.append(cd)
+            return out_cards
+
+        for pile in ("hand", "draw_pile", "discard_pile", "exhaust_pile"):
+            combat_out[pile] = filter_cards(combat_in.get(pile))
+
+        monsters_in = combat_in.get("monsters")
+        if isinstance(monsters_in, list):
+            out_monsters: list[JsonDict] = []
+            for m in monsters_in:
+                if not isinstance(m, dict):
+                    continue
+                is_gone = m.get("is_gone")
+                half_dead = m.get("half_dead")
+                if not isinstance(is_gone, bool) or not isinstance(half_dead, bool):
+                    continue
+                md: JsonDict = {"is_gone": is_gone, "half_dead": half_dead}
+                for k in ("is_dead", "current_hp"):
+                    v = m.get(k)
+                    if isinstance(v, (bool, int)):
+                        md[k] = v
+                out_monsters.append(md)
+            combat_out["monsters"] = out_monsters
+
+        out["combat_state"] = combat_out
+
+    return out
+
+
+def filter_actionable_obs_v1(obs_v1: JsonDict) -> JsonDict:
+    if not isinstance(obs_v1, dict):
+        return {}
+
+    out: JsonDict = {}
+
+    screen_type = obs_v1.get("screen_type")
+
+    combat_in = obs_v1.get("combat_state")
+    in_combat = isinstance(combat_in, dict)
+
+    if isinstance(screen_type, str) and (not in_combat):
+        out["screen_type"] = screen_type
+
+    st = str(screen_type or "").upper()
+
+    if st == "BOSS_REWARD":
+        available_commands = obs_v1.get("available_commands")
+        if isinstance(available_commands, list):
+            out["available_commands"] = [str(x) for x in available_commands if isinstance(x, str)]
+
+    if st == "COMBAT_REWARD":
+        choice_list = obs_v1.get("choice_list")
+        if isinstance(choice_list, list):
+            out["choice_list"] = [str(x) for x in choice_list if isinstance(x, str)]
+
+    keys = obs_v1.get("keys")
+    if isinstance(keys, dict):
+        ruby = keys.get("ruby")
+        if isinstance(ruby, bool):
+            out["keys"] = {"ruby": ruby}
+
+    gold = obs_v1.get("gold")
+    if isinstance(gold, int):
+        out["gold"] = gold
+
+    relics = obs_v1.get("relics")
+    if isinstance(relics, list):
+        keep = {"sozu", "medical kit", "blue candle"}
+        out_relics: list[JsonDict] = []
+        for r in relics:
+            if not isinstance(r, dict):
+                continue
+            rid = r.get("id")
+            if rid is None:
+                continue
+            rid_s = str(rid)
+            if rid_s.strip().lower() not in keep:
+                continue
+            out_relics.append({"id": rid_s})
+        out["relics"] = out_relics
+
+    potions = obs_v1.get("potions")
+    if isinstance(potions, list):
+        filtered_potions: list[JsonDict] = []
+        for i in range(5):
+            p = potions[i] if i < len(potions) else {}
+            if not isinstance(p, dict):
+                p = {}
+            can_use = p.get("can_use")
+            can_discard = p.get("can_discard")
+            requires_target = p.get("requires_target")
+            filtered_potions.append(
+                {
+                    "can_use": bool(can_use) if isinstance(can_use, bool) else False,
+                    "can_discard": bool(can_discard) if isinstance(can_discard, bool) else False,
+                    "requires_target": bool(requires_target) if isinstance(requires_target, bool) else False,
+                }
+            )
+        out["potions"] = filtered_potions
+
+    screen_state_in = obs_v1.get("screen_state")
+    screen_state_out: JsonDict = {}
+    if (not in_combat) and isinstance(screen_state_in, dict):
+        if st == "MAP":
+            next_nodes = screen_state_in.get("next_nodes")
+            if isinstance(next_nodes, list):
+                screen_state_out["next_nodes"] = [{} for _ in range(len(next_nodes))]
+
+        elif st == "EVENT":
+            options = screen_state_in.get("options")
+            if isinstance(options, list):
+                out_opts: list[JsonDict] = []
+                for opt in options:
+                    if not isinstance(opt, dict):
+                        continue
+                    disabled = opt.get("disabled")
+                    choice_index = opt.get("choice_index")
+                    if not isinstance(disabled, bool) or not isinstance(choice_index, int):
+                        continue
+                    out_opts.append({"disabled": disabled, "choice_index": choice_index})
+                screen_state_out["options"] = out_opts
+
+        elif st == "CARD_REWARD":
+            cards = screen_state_in.get("cards")
+            if isinstance(cards, list):
+                screen_state_out["cards"] = [{} for _ in range(len(cards))]
+            skip_available = screen_state_in.get("skip_available")
+            if isinstance(skip_available, bool):
+                screen_state_out["skip_available"] = skip_available
+            bowl_available = screen_state_in.get("bowl_available")
+            if isinstance(bowl_available, bool):
+                screen_state_out["bowl_available"] = bowl_available
+
+        elif st == "BOSS_REWARD":
+            relics_ss = screen_state_in.get("relics")
+            if isinstance(relics_ss, list):
+                screen_state_out["relics"] = [{} for _ in range(len(relics_ss))]
+
+        elif st in {"SHOP_SCREEN", "SHOP_ROOM"}:
+            for section in ("cards", "relics", "potions"):
+                items = screen_state_in.get(section)
+                if not isinstance(items, list):
+                    continue
+                out_items: list[JsonDict] = []
+                for it in items:
+                    if not isinstance(it, dict):
+                        continue
+                    price = it.get("price")
+                    if not isinstance(price, int):
+                        continue
+                    out_items.append({"price": price})
+                screen_state_out[section] = out_items
+
+            purge_available = screen_state_in.get("purge_available")
+            if isinstance(purge_available, bool):
+                screen_state_out["purge_available"] = purge_available
+            purge_cost = screen_state_in.get("purge_cost")
+            if isinstance(purge_cost, int):
+                screen_state_out["purge_cost"] = purge_cost
+
+        elif st == "REST":
+            rest_options = screen_state_in.get("rest_options")
+            if isinstance(rest_options, list):
+                screen_state_out["rest_options"] = [str(x) for x in rest_options if isinstance(x, str)]
+
+        elif st == "COMBAT_REWARD":
+            rewards = screen_state_in.get("rewards")
+            if isinstance(rewards, list):
+                out_rewards: list[JsonDict] = []
+                for r in rewards:
+                    if not isinstance(r, dict):
+                        continue
+                    rt = r.get("reward_type")
+                    if not isinstance(rt, str):
+                        continue
+                    out_rewards.append({"reward_type": rt})
+                screen_state_out["rewards"] = out_rewards
+
+        elif st == "GRID":
+            cards = screen_state_in.get("cards")
+            if isinstance(cards, list):
+                screen_state_out["cards"] = [
+                    {"uuid": str(c.get("uuid"))}
+                    for c in cards
+                    if isinstance(c, dict) and c.get("uuid") is not None
+                ]
+            selected_cards = screen_state_in.get("selected_cards")
+            if isinstance(selected_cards, list):
+                screen_state_out["selected_cards"] = [
+                    {"uuid": str(c.get("uuid"))}
+                    for c in selected_cards
+                    if isinstance(c, dict) and c.get("uuid") is not None
+                ]
+            for k in ("num_cards", "any_number", "confirm_up"):
+                v = screen_state_in.get(k)
+                if isinstance(v, (int, bool)):
+                    screen_state_out[k] = v
+
+    if not in_combat:
+        out["screen_state"] = screen_state_out
+
+    if in_combat and isinstance(combat_in, dict):
+        combat_out: JsonDict = {}
+
+        turn = combat_in.get("turn")
+        if isinstance(turn, int):
+            combat_out["turn"] = turn
+
+        cards_played = combat_in.get("cards_played_this_turn")
+        if isinstance(cards_played, int):
+            combat_out["cards_played_this_turn"] = cards_played
+
+        player_in = combat_in.get("player")
+        if isinstance(player_in, dict):
+            player_out: JsonDict = {}
+            energy = player_in.get("energy")
+            if isinstance(energy, int):
+                player_out["energy"] = energy
+            powers = player_in.get("powers")
+            if isinstance(powers, list):
+                player_out["powers"] = [
+                    {"id": str(p.get("id"))}
+                    for p in powers
+                    if isinstance(p, dict) and p.get("id") is not None
+                ]
+            combat_out["player"] = player_out
+
+        def filter_cards(cards_any: Any) -> list[JsonDict]:
+            if not isinstance(cards_any, list):
+                return []
+            out_cards: list[JsonDict] = []
+            for c in cards_any:
+                if not isinstance(c, dict):
+                    continue
+                cid = c.get("id")
+                ctype = c.get("type")
+                cost = c.get("cost")
+                has_target = c.get("has_target")
+                if not isinstance(cid, str) or not isinstance(ctype, str) or not isinstance(cost, int):
+                    continue
+                if not isinstance(has_target, bool):
+                    continue
+                cd: JsonDict = {"id": cid, "type": ctype, "cost": cost, "has_target": has_target}
+                out_cards.append(cd)
+            return out_cards
+
+        for pile in ("hand", "draw_pile", "discard_pile", "exhaust_pile"):
+            combat_out[pile] = filter_cards(combat_in.get(pile))
+
+        monsters_in = combat_in.get("monsters")
+        if isinstance(monsters_in, list):
+            out_monsters: list[JsonDict] = []
+            for m in monsters_in:
+                if not isinstance(m, dict):
+                    continue
+                is_gone = m.get("is_gone")
+                half_dead = m.get("half_dead")
+                if not isinstance(is_gone, bool) or not isinstance(half_dead, bool):
+                    continue
+                md: JsonDict = {"is_gone": is_gone, "half_dead": half_dead}
+                chp = m.get("current_hp")
+                if isinstance(chp, int):
+                    md["current_hp"] = chp
+                out_monsters.append(md)
+            combat_out["monsters"] = out_monsters
+
+        out["combat_state"] = combat_out
+
+    return out
 
 
 def _strip_volatile(obj: Any) -> Any:

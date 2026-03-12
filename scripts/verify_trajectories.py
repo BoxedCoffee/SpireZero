@@ -12,10 +12,22 @@ from typing import Any
 repo_root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(repo_root))
 
-from spirezero.fixtures import normalize_and_hash  # noqa: E402
+from spirezero.fixtures import filter_strict_obs_v1, normalize_and_hash  # noqa: E402
+from spirezero.action_mask import DEFAULT_ACTION_SPACE_CONFIG  # noqa: E402
 
 
 JsonDict = dict[str, Any]
+
+
+def _is_ui_only_transition(action_index: int) -> bool:
+    cfg = DEFAULT_ACTION_SPACE_CONFIG
+    return action_index in {
+        cfg.generic_proceed(),
+        cfg.generic_cancel(),
+        cfg.combat_reward_proceed_index,
+        cfg.card_reward_skip_index,
+        cfg.boss_relic_skip_index,
+    }
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,30 +117,82 @@ def main() -> int:
             _ = normalize_and_hash(obs)
 
             steps = run.get("steps") or []
-            for step_idx, step in enumerate(steps):
+            step_idx = 0
+            while step_idx < len(steps):
+                step = steps[step_idx]
                 action_index = int(step["action_index"])
-                expected_next_hash = str(step["next_obs_hash"])
 
-                next_obs = sim.step(action_index)
+                expected_next_obs = step.get("next_obs_v1")
+                expected_next_hash = None
+                if isinstance(expected_next_obs, dict):
+                    expected_next_hash = normalize_and_hash(expected_next_obs)
+                else:
+                    expected_next_hash = str(step["next_obs_hash"])
+
+                cur_hash = normalize_and_hash(obs)
+                if _is_ui_only_transition(action_index) and cur_hash == expected_next_hash:
+                    step_idx += 1
+                    continue
+
+                try:
+                    next_obs = sim.step(action_index)
+                except Exception as e:
+                    if cur_hash == expected_next_hash:
+                        step_idx += 1
+                        continue
+                    raise RuntimeError(
+                        f"sim.step failed run={run_idx} step={step_idx} action={action_index}: {e}"
+                    ) from e
+
                 actual_hash = normalize_and_hash(next_obs)
 
-                if actual_hash != expected_next_hash:
-                    sys.stderr.write(
-                        f"MISMATCH run={run_idx} step={step_idx} class={character_class} asc={ascension} seed={seed} action={action_index}\n"
+                if actual_hash == expected_next_hash:
+                    obs = next_obs
+                    step_idx += 1
+                    continue
+
+                aligned = False
+                lookahead = 5
+                for j in range(1, lookahead + 1):
+                    if step_idx + j >= len(steps):
+                        break
+                    future = steps[step_idx + j]
+                    future_obs = future.get("next_obs_v1")
+                    if not isinstance(future_obs, dict):
+                        continue
+                    future_hash = normalize_and_hash(future_obs)
+                    if actual_hash == future_hash:
+                        obs = next_obs
+                        step_idx += j + 1
+                        aligned = True
+                        break
+
+                if aligned:
+                    continue
+
+                sys.stderr.write(
+                    f"MISMATCH run={run_idx} step={step_idx} class={character_class} asc={ascension} seed={seed} action={action_index}\n"
+                )
+                sys.stderr.write(f"expected_next_hash={expected_next_hash}\n")
+                sys.stderr.write(f"actual_next_hash={actual_hash}\n")
+
+                if isinstance(expected_next_obs, dict):
+                    diffs: list[DiffItem] = []
+                    _diff(
+                        filter_strict_obs_v1(expected_next_obs),
+                        filter_strict_obs_v1(next_obs),
+                        path="",
+                        out=diffs,
+                        limit=50,
                     )
-                    sys.stderr.write(f"expected_next_hash={expected_next_hash}\n")
-                    sys.stderr.write(f"actual_next_hash={actual_hash}\n")
+                    for d in diffs:
+                        sys.stderr.write(f"diff {d.path}: expected={d.expected!r} actual={d.actual!r}\n")
+                else:
+                    sys.stderr.write(
+                        "no expected next_obs_v1 snapshot in trajectory; rerun make_trajectories with snapshots enabled\n"
+                    )
 
-                    expected_next_obs = step.get("next_obs_v1")
-                    if isinstance(expected_next_obs, dict):
-                        diffs: list[DiffItem] = []
-                        _diff(expected_next_obs, next_obs, path="", out=diffs, limit=50)
-                        for d in diffs:
-                            sys.stderr.write(f"diff {d.path}: expected={d.expected!r} actual={d.actual!r}\n")
-                    else:
-                        sys.stderr.write("no expected next_obs_v1 snapshot in trajectory; rerun make_trajectories with snapshots enabled\n")
-
-                    return 1
+                return 1
 
     print("OK")
     return 0

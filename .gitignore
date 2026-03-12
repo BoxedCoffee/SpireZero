@@ -30,3 +30,9 @@ tools/
 build/
 dist/
 *.egg-info/
+CMakeFiles/
+cmake_install.cmake
+*.sln
+*.vcxproj
+*.vcxproj.filters
+*.vcxproj.user
