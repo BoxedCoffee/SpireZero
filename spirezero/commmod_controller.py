@@ -172,7 +172,10 @@ class CommModController:
         last_hash: str | None = None
         repeat = 0
 
-        for _ in range(steps):
+        start_sent = False
+        pending: dict[str, Any] | None = None
+
+        while stats.steps < steps:
             message = await self._read_next_message()
             if message is None:
                 break
@@ -187,14 +190,60 @@ class CommModController:
             error = message.get("error")
             if isinstance(error, str) and error:
                 stats.errors += 1
-                self._log({"t": time.time(), "kind": "error", "error": error, "message": message})
+                if pending is not None:
+                    pending["terminal_reason"] = f"error:{error}"
+                    self._log(pending)
+                    pending = None
+                self._log({"t": time.time(), "kind": "error", "error": error})
                 self.send_command("STATE")
                 continue
 
             if not bool(message.get("ready_for_command", False)):
+                await asyncio.sleep(0)
                 continue
 
+            in_game = bool(message.get("in_game", False))
             obs_v1 = self.prepare_obs_v1(message)
+
+            if pending is not None and obs_v1 is not None:
+                pending["next_obs_v1"] = obs_v1
+                pending["next_obs_hash"] = None
+                pending["terminal_reason"] = None
+                self._log(pending)
+                pending = None
+
+            if not in_game:
+                available = {
+                    str(c).strip().lower()
+                    for c in (message.get("available_commands") or [])
+                    if isinstance(c, str)
+                }
+                if (not start_sent) and ("start" in available):
+                    start_sent = True
+                    player_class = str(
+                        obs_v1.get("player_class")
+                        if isinstance(obs_v1, dict)
+                        else "IRONCLAD"
+                    ).upper()
+                    ascension = 0
+                    seed = None
+                    try:
+                        import os
+
+                        player_class = os.environ.get("STS_CLASS", player_class).upper()
+                        ascension = int(os.environ.get("STS_ASCENSION", "0"))
+                        seed = os.environ.get("STS_SEED")
+                    except Exception:
+                        seed = None
+
+                    cmd = f"START {player_class} {ascension}"
+                    if seed:
+                        cmd += f" {seed}"
+                    self.send_command(cmd)
+                else:
+                    self.send_command("STATE")
+                continue
+
             if obs_v1 is None:
                 self.send_command("STATE")
                 continue
@@ -203,21 +252,36 @@ class CommModController:
             legal = np.flatnonzero(mask)
             if legal.size == 0:
                 stats.stalls += 1
-                self._log({"t": time.time(), "kind": "no_legal", "message": message})
+                self._log({"t": time.time(), "kind": "no_legal", "screen_type": obs_v1.get("screen_type")})
                 self.send_command(self._recovery_command(obs_v1))
                 continue
 
             if repeat >= self._stall_repeat_threshold:
                 stats.stalls += 1
-                self._log({"t": time.time(), "kind": "stall", "repeat": repeat, "message": message})
+                self._log({"t": time.time(), "kind": "stall", "repeat": repeat, "screen_type": obs_v1.get("screen_type")})
                 self.send_command(self._recovery_command(obs_v1))
                 continue
 
             action_index = int(np.random.choice(legal))
             command = self.action_index_to_command(action_index, obs_v1)
-            self._log({"t": time.time(), "kind": "step", "action": action_index, "command": command})
+
+            pending = {
+                "t": time.time(),
+                "obs_v1": obs_v1,
+                "legal_action_mask": mask.astype(np.int8, copy=False).tolist(),
+                "action_index": action_index,
+                "screen_type": obs_v1.get("screen_type"),
+                "seed": obs_v1.get("seed"),
+                "floor": obs_v1.get("floor"),
+                "command": command,
+            }
+
             self.send_command(command)
             stats.steps += 1
+
+        if pending is not None:
+            pending["terminal_reason"] = "ended_without_next_state"
+            self._log(pending)
 
         return stats
 
