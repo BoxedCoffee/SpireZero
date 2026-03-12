@@ -2,6 +2,7 @@ __pycache__/
 *.pyc
 *.pyo
 *.pyd
+*.pyo
 
 .venv/
 venv/
@@ -25,3 +26,7 @@ Thumbs.db
 
 external/
 tools/
+
+build/
+dist/
+*.egg-info/
