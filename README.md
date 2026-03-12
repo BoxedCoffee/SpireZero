@@ -51,3 +51,16 @@ python scripts\configure_communicationmod.py
 ```bat
 python scripts\make_fixtures.py
 ```
+
+## Verify fixtures against a simulator
+
+Provide a simulator factory that returns an object implementing:
+- `reset_to_obs(obs_v1: dict) -> None`
+- `step_action_index(action_index: int) -> dict`
+
+Then run:
+
+```bat
+set STS_SIM_FACTORY=your_sim_module:make_sim
+python scripts\verify_fixtures.py fixtures\fixtures_YYYYMMDD_HHMMSS.json.gz
+```
