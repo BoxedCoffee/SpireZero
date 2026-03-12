@@ -45,3 +45,9 @@ python scripts\check_sts_install.py
 ```bat
 python scripts\configure_communicationmod.py
 ```
+
+## Build fixtures
+
+```bat
+python scripts\make_fixtures.py
+```
