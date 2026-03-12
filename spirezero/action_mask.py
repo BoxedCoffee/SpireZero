@@ -73,6 +73,9 @@ class ActionSpaceConfig:
 
     generic_choose_offset: int = 0
 
+    generic_proceed_index: int = 0
+    generic_cancel_index: int = 0
+
     size: int = 0
 
     @property
@@ -100,6 +103,7 @@ class ActionSpaceConfig:
         grid_size = self.max_grid_cards + 1
 
         generic_choose_size = self.max_generic_choices
+        generic_buttons_size = 2
 
         offset = 0
 
@@ -152,6 +156,10 @@ class ActionSpaceConfig:
 
         object.__setattr__(self, "generic_choose_offset", offset)
         offset += generic_choose_size
+
+        object.__setattr__(self, "generic_proceed_index", offset)
+        object.__setattr__(self, "generic_cancel_index", offset + 1)
+        offset += generic_buttons_size
 
         object.__setattr__(self, "size", offset)
 
@@ -211,6 +219,12 @@ class ActionSpaceConfig:
 
     def generic_choose_index(self, choice_idx: int) -> int:
         return self.generic_choose_offset + choice_idx
+
+    def generic_proceed(self) -> int:
+        return self.generic_proceed_index
+
+    def generic_cancel(self) -> int:
+        return self.generic_cancel_index
 
 
 DEFAULT_ACTION_SPACE_CONFIG = ActionSpaceConfig()
@@ -284,6 +298,12 @@ def get_legal_action_mask(obs_v1: dict[str, Any]) -> np.ndarray:
     choice_list = obs_v1.get("choice_list")
     if isinstance(choice_list, list):
         _mask_generic_choose(mask, cfg, choice_list)
+
+    if available_commands_set.intersection({"proceed", "confirm"}):
+        mask[cfg.generic_proceed()] = True
+
+    if available_commands_set.intersection({"skip", "leave", "return", "cancel"}):
+        mask[cfg.generic_cancel()] = True
 
     return mask
 

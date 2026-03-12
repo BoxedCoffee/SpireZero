@@ -165,6 +165,14 @@ class CommModController:
         if cfg.generic_choose_offset <= action_index < (cfg.generic_choose_offset + cfg.max_generic_choices):
             return f"CHOOSE {action_index - cfg.generic_choose_offset}"
 
+        if action_index == cfg.generic_proceed_index:
+            if available.intersection({"proceed", "confirm"}):
+                return "PROCEED"
+            return "STATE"
+
+        if action_index == cfg.generic_cancel_index:
+            return self._cancel_command(available)
+
         return "STATE"
 
     async def run_smoke_test(self, steps: int = 1000) -> SmokeTestStats:
@@ -262,7 +270,11 @@ class CommModController:
                 self.send_command(self._recovery_command(obs_v1))
                 continue
 
-            action_index = int(np.random.choice(legal))
+            screen_type = str(obs_v1.get("screen_type", "")).upper()
+            if screen_type == "SHOP_ROOM" and mask[self._cfg.generic_proceed()]:
+                action_index = int(self._cfg.generic_proceed())
+            else:
+                action_index = int(np.random.choice(legal))
             command = self.action_index_to_command(action_index, obs_v1)
 
             pending = {
