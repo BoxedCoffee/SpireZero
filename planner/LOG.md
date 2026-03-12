@@ -28,3 +28,12 @@ Format:
   - Decide whether to patch CommunicationMod to export `cards_played_this_turn`.
   - Define final `obs_v1/action_v1` schemas beyond what the masker needs.
   - Stand up CommMod controller + logging.
+
+## 2026-03-12
+- CommunicationMod patched and deployed:
+  - `combat_state.cards_played_this_turn` exported from engine.
+- Controller stability improvements:
+  - Handles shop flows, death screen, menu restarts, and Neow non-skip.
+- Added data tooling:
+  - `scripts/make_fixtures.py` + `spirezero/fixtures.py` + report.
+  - Seeded trajectory extraction: `scripts/make_trajectories.py` + `spirezero/seeded_trajectories.py`.

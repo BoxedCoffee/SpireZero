@@ -60,10 +60,12 @@
   - Logs transitions.
 
 ### 2) Parity Loop (Fixtures)
-- `TraceCollector` → `FixtureExtractor`:
-  - From real logs generate fixtures: `(obs, mask, action, next_obs_expected_hash)`.
-- `FixtureRunner` for simulator:
-  - Replays fixtures in simulator and compares next state.
+- Two fixture types:
+  - **Transition fixtures** (local debugging): `(obs_v1, mask, action_index, next_obs_hash)`.
+  - **Seeded trajectory fixtures** (recommended parity gate): `START(class, asc, seed) + [action_index...] + expected state hashes`.
+- Why seeded trajectories:
+  - Implementing `reset_to_obs(obs_v1)` for a full StS simulator is high-effort and brittle (hidden state, RNG streams, queued actions).
+  - Seeded replays let both real StS and the simulator start from the same seed and compare step-by-step hashes at decision points.
 - `Comparator`:
   - Compares **observable-only** fields (what CommMod exposes), normalized.
 

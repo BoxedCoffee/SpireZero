@@ -64,3 +64,9 @@ Then run:
 set STS_SIM_FACTORY=your_sim_module:make_sim
 python scripts\verify_fixtures.py fixtures\fixtures_YYYYMMDD_HHMMSS.json.gz
 ```
+
+## Build seeded trajectory fixtures (recommended for sim parity)
+
+```bat
+python scripts\make_trajectories.py
+```
