@@ -97,11 +97,18 @@ def main() -> int:
 
     token = os.environ.get("GITHUB_TOKEN")
 
-    specs = [
+    specs_all = [
         ModSpec(name="ModTheSpire", repo="kiooeht/ModTheSpire", install_path=game_dir / "ModTheSpire.jar"),
         ModSpec(name="BaseMod", repo="daviscook477/BaseMod", install_path=mods_dir / "BaseMod.jar"),
         ModSpec(name="SuperFastMode", repo="Skrelpoid/SuperFastMode", install_path=mods_dir / "SuperFastMode.jar"),
     ]
+
+    only_raw = os.environ.get("STS_UPDATE_ONLY")
+    if only_raw:
+        only = {x.strip().lower() for x in only_raw.split(",") if x.strip()}
+        specs = [s for s in specs_all if s.name.lower() in only]
+    else:
+        specs = specs_all
 
     ok = True
     for spec in specs:

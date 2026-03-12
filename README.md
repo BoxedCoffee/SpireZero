@@ -21,6 +21,19 @@ Updates `ModTheSpire`, `BaseMod`, and `SuperFastMode` from GitHub Releases:
 python scripts\update_sts_mods.py
 ```
 
+Update only one mod:
+
+```bat
+set STS_UPDATE_ONLY=SuperFastMode
+python scripts\update_sts_mods.py
+```
+
+## Enable mods in ModTheSpire
+
+```bat
+python scripts\enable_mods.py
+```
+
 ## Preflight checks
 
 ```bat
