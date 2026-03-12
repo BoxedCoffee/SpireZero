@@ -271,7 +271,7 @@ class CommModController:
                 continue
 
             screen_type = str(obs_v1.get("screen_type", "")).upper()
-            if screen_type == "SHOP_ROOM" and mask[self._cfg.generic_proceed()]:
+            if screen_type in {"SHOP_ROOM", "GAME_OVER", "COMPLETE"} and mask[self._cfg.generic_proceed()]:
                 action_index = int(self._cfg.generic_proceed())
             else:
                 action_index = int(np.random.choice(legal))
