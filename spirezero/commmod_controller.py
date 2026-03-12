@@ -282,6 +282,8 @@ class CommModController:
             screen_type = str(obs_v1.get("screen_type", "")).upper()
             if screen_type in {"SHOP_ROOM", "GAME_OVER", "COMPLETE"} and mask[self._cfg.generic_proceed()]:
                 action_index = int(self._cfg.generic_proceed())
+            elif screen_type == "EVENT":
+                action_index = self._prefer_non_skip_neow(mask, obs_v1)
             else:
                 action_index = int(np.random.choice(legal))
             command = self.action_index_to_command(action_index, obs_v1)
@@ -305,6 +307,38 @@ class CommModController:
             self._log(pending)
 
         return stats
+
+    def _prefer_non_skip_neow(self, mask: np.ndarray, obs_v1: JsonDict) -> int:
+        screen_state = obs_v1.get("screen_state") or {}
+        if not isinstance(screen_state, dict):
+            return int(np.random.choice(np.flatnonzero(mask)))
+
+        event_id = str(screen_state.get("event_id", ""))
+        event_name = str(screen_state.get("event_name", ""))
+        if ("Neow" not in event_id) and ("Neow" not in event_name):
+            return int(np.random.choice(np.flatnonzero(mask)))
+
+        options = screen_state.get("options") or []
+        if not isinstance(options, list):
+            return int(np.random.choice(np.flatnonzero(mask)))
+
+        for opt in options:
+            if not isinstance(opt, dict):
+                continue
+            if bool(opt.get("disabled", False)):
+                continue
+            label = str(opt.get("label", "")).strip().lower()
+            text = str(opt.get("text", "")).strip().lower()
+            if label == "skip" or text.startswith("skip"):
+                continue
+            choice_index = opt.get("choice_index")
+            if not isinstance(choice_index, int):
+                continue
+            idx = self._cfg.event_index(choice_index)
+            if 0 <= idx < mask.shape[0] and bool(mask[idx]):
+                return int(idx)
+
+        return int(np.random.choice(np.flatnonzero(mask)))
 
     def send_command(self, command: str) -> None:
         self._stdout.write(command.strip() + "\n")
