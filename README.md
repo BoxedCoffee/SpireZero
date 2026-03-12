@@ -12,3 +12,11 @@ Run as the CommunicationMod external process entrypoint:
 ```bash
 python -m spirezero.commmod_controller 1000
 ```
+
+## Update mods (optional)
+
+Updates `ModTheSpire`, `BaseMod`, and `SuperFastMode` from GitHub Releases:
+
+```bat
+python scripts\update_sts_mods.py
+```
