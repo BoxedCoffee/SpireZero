@@ -22,7 +22,8 @@ def main() -> int:
         sys.stderr.write(f"missing log: {log_path}\n")
         return 2
 
-    runs = build_seeded_trajectories(log_path)
+    include_next = os.environ.get("STS_TRAJ_INCLUDE_NEXT", "1").strip() not in {"0", "false", "no"}
+    runs = build_seeded_trajectories(log_path, include_next_obs=include_next)
 
     out_dir.mkdir(parents=True, exist_ok=True)
     ts = time.strftime("%Y%m%d_%H%M%S")

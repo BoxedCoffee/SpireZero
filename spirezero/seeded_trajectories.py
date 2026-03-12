@@ -18,6 +18,7 @@ class TrajectoryStep:
     obs_hash: str
     next_obs_hash: str
     screen_type: str
+    next_obs_v1: JsonDict | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,7 +44,7 @@ def iter_transition_records(path: str | Path) -> Iterator[JsonDict]:
                 yield rec
 
 
-def build_seeded_trajectories(path: str | Path) -> list[SeededTrajectoryFixture]:
+def build_seeded_trajectories(path: str | Path, *, include_next_obs: bool = True) -> list[SeededTrajectoryFixture]:
     runs: list[SeededTrajectoryFixture] = []
 
     current_seed: int | None = None
@@ -125,6 +126,7 @@ def build_seeded_trajectories(path: str | Path) -> list[SeededTrajectoryFixture]
                 obs_hash=obs_hash,
                 next_obs_hash=next_hash,
                 screen_type=screen_type,
+                next_obs_v1=next_obs if include_next_obs else None,
             )
         )
 

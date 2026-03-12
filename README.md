@@ -70,3 +70,10 @@ python scripts\verify_fixtures.py fixtures\fixtures_YYYYMMDD_HHMMSS.json.gz
 ```bat
 python scripts\make_trajectories.py
 ```
+
+Control size (disable embedding `next_obs_v1` snapshots):
+
+```bat
+set STS_TRAJ_INCLUDE_NEXT=0
+python scripts\make_trajectories.py
+```
