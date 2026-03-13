@@ -13,6 +13,116 @@ def make_sim(**kwargs: Any) -> SimEnv:
     return LightspeedSimEnv(**kwargs)
 
 
+_BASE_COMMANDS: tuple[str, ...] = ("key", "click", "wait", "state")
+
+
+def _synthesize_available_commands(obs_v1: JsonDict) -> list[str]:
+    if isinstance(obs_v1.get("combat_state"), dict):
+        return ["play", "end", *_BASE_COMMANDS]
+
+    potions = obs_v1.get("potions")
+    has_player_potion = False
+    if isinstance(potions, list):
+        for p in potions:
+            if not isinstance(p, dict):
+                continue
+            if p.get("can_discard") is True:
+                has_player_potion = True
+                break
+
+    screen_type = str(obs_v1.get("screen_type", "NONE")).upper()
+    screen_state = obs_v1.get("screen_state")
+    if not isinstance(screen_state, dict):
+        screen_state = {}
+
+    if screen_type == "MAP":
+        return ["choose", "return", *_BASE_COMMANDS]
+
+    if screen_type == "EVENT":
+        return ["choose", *_BASE_COMMANDS]
+
+    if screen_type == "COMBAT_REWARD":
+        return ["choose", "proceed", *_BASE_COMMANDS]
+
+    if screen_type == "GRID":
+        confirm_up = screen_state.get("confirm_up")
+        if isinstance(confirm_up, bool) and confirm_up:
+            return ["confirm", "cancel", *_BASE_COMMANDS]
+        return ["choose", *_BASE_COMMANDS]
+
+    if screen_type == "SHOP_ROOM":
+        cmds: list[str] = ["choose"]
+        if has_player_potion:
+            cmds.append("potion")
+        cmds.append("proceed")
+        cmds.extend(_BASE_COMMANDS)
+        return cmds
+
+    if screen_type == "SHOP_SCREEN":
+        gold = obs_v1.get("gold")
+        gold_i = int(gold) if isinstance(gold, int) else 0
+
+        inv_potions = obs_v1.get("potions")
+        has_empty_potion_slot = False
+        if isinstance(inv_potions, list):
+            for p in inv_potions:
+                if not isinstance(p, dict):
+                    continue
+                if (p.get("can_use") is False) and (p.get("can_discard") is False):
+                    has_empty_potion_slot = True
+                    break
+
+        def any_affordable(items: Any) -> bool:
+            if not isinstance(items, list):
+                return False
+            for it in items:
+                if not isinstance(it, dict):
+                    continue
+                price = it.get("price")
+                if isinstance(price, int) and price <= gold_i:
+                    return True
+            return False
+
+        can_afford_cards = any_affordable(screen_state.get("cards"))
+        can_afford_relics = any_affordable(screen_state.get("relics"))
+        can_afford_potions = has_empty_potion_slot and any_affordable(screen_state.get("potions"))
+
+        purge_available = screen_state.get("purge_available")
+        purge_cost = screen_state.get("purge_cost")
+        can_afford_purge = (
+            isinstance(purge_available, bool)
+            and purge_available
+            and isinstance(purge_cost, int)
+            and purge_cost <= gold_i
+        )
+
+        can_afford_any = can_afford_cards or can_afford_relics or can_afford_potions or can_afford_purge
+
+        cmds: list[str] = []
+        if can_afford_any:
+            cmds.append("choose")
+        if has_player_potion:
+            cmds.append("potion")
+        cmds.append("leave")
+        cmds.extend(_BASE_COMMANDS)
+        return cmds
+
+    if screen_type == "BOSS_REWARD":
+        return ["choose", "skip", *_BASE_COMMANDS]
+
+    if screen_type == "CARD_REWARD":
+        cmds = ["choose"]
+        if bool(screen_state.get("skip_available", False)):
+            cmds.append("skip")
+        cmds.extend(_BASE_COMMANDS)
+        return cmds
+
+    if screen_type == "REST":
+        return ["choose", *_BASE_COMMANDS]
+
+    return list(_BASE_COMMANDS)
+
+
 @dataclass
 class LightspeedSimEnv(SimEnv):
     _sim: Any | None = None
@@ -40,4 +150,6 @@ class LightspeedSimEnv(SimEnv):
     def _to_obs_v1(self, raw_state: Any) -> JsonDict:
         if not isinstance(raw_state, dict):
             raise TypeError(f"lightspeed_core.get_state_dict() must return dict, got {type(raw_state)}")
-        return raw_state
+        obs_v1: JsonDict = raw_state
+        obs_v1["available_commands"] = _synthesize_available_commands(obs_v1)
+        return obs_v1

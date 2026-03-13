@@ -54,12 +54,172 @@ def filter_strict_obs_v1(obs_v1: JsonDict) -> JsonDict:
     out: JsonDict = {}
 
     gold = obs_v1.get("gold")
+
+    combat_in = obs_v1.get("combat_state")
+    in_combat = isinstance(combat_in, dict)
+
+    if not in_combat:
+        screen_type = obs_v1.get("screen_type")
+        if isinstance(screen_type, str):
+            out["screen_type"] = screen_type
+
+        st = str(screen_type or "").upper()
+
+        screen_state_in = obs_v1.get("screen_state")
+        screen_state_out: JsonDict = {}
+        if isinstance(screen_state_in, dict):
+            if st == "MAP":
+                next_nodes = screen_state_in.get("next_nodes")
+                if isinstance(next_nodes, list):
+                    out_nodes: list[JsonDict] = []
+                    for n in next_nodes:
+                        if not isinstance(n, dict):
+                            out_nodes.append({})
+                            continue
+                        x = n.get("x")
+                        y = n.get("y")
+                        if isinstance(x, int) and isinstance(y, int):
+                            out_nodes.append({"x": x, "y": y})
+                        else:
+                            out_nodes.append({})
+                    screen_state_out["next_nodes"] = out_nodes
+
+            elif st == "EVENT":
+                options = screen_state_in.get("options")
+                if isinstance(options, list):
+                    out_opts: list[JsonDict] = []
+                    for opt in options:
+                        if not isinstance(opt, dict):
+                            continue
+                        disabled = opt.get("disabled")
+                        choice_index = opt.get("choice_index")
+                        if not isinstance(disabled, bool) or not isinstance(choice_index, int):
+                            continue
+                        out_opts.append({"disabled": disabled, "choice_index": choice_index})
+                    screen_state_out["options"] = out_opts
+
+            elif st == "CARD_REWARD":
+                cards = screen_state_in.get("cards")
+                if isinstance(cards, list):
+                    screen_state_out["cards"] = [{} for _ in range(len(cards))]
+                skip_available = screen_state_in.get("skip_available")
+                if isinstance(skip_available, bool):
+                    screen_state_out["skip_available"] = skip_available
+                bowl_available = screen_state_in.get("bowl_available")
+                if isinstance(bowl_available, bool):
+                    screen_state_out["bowl_available"] = bowl_available
+
+            elif st == "BOSS_REWARD":
+                relics_ss = screen_state_in.get("relics")
+                if isinstance(relics_ss, list):
+                    screen_state_out["relics"] = [{} for _ in range(len(relics_ss))]
+
+            elif st in {"SHOP_SCREEN", "SHOP_ROOM"}:
+                gold_for_shop = gold if isinstance(gold, int) else 0
+
+                potions_inv = obs_v1.get("potions")
+                has_empty_potion_slot = False
+                if isinstance(potions_inv, list):
+                    for p in potions_inv:
+                        if not isinstance(p, dict):
+                            continue
+                        if (p.get("can_use") is False) and (p.get("can_discard") is False):
+                            has_empty_potion_slot = True
+                            break
+
+                cards = screen_state_in.get("cards")
+                if isinstance(cards, list):
+                    out_cards: list[JsonDict] = []
+                    for it in cards:
+                        if not isinstance(it, dict):
+                            continue
+                        price = it.get("price")
+                        if not isinstance(price, int):
+                            continue
+                        out_cards.append({"can_buy": price <= gold_for_shop})
+                    screen_state_out["cards"] = out_cards
+
+                relics_ss = screen_state_in.get("relics")
+                if isinstance(relics_ss, list):
+                    out_relics: list[JsonDict] = []
+                    for it in relics_ss:
+                        if not isinstance(it, dict):
+                            continue
+                        price = it.get("price")
+                        if not isinstance(price, int):
+                            continue
+                        out_relics.append({"can_buy": price <= gold_for_shop})
+                    screen_state_out["relics"] = out_relics
+
+                potions_ss = screen_state_in.get("potions")
+                if isinstance(potions_ss, list):
+                    out_potions: list[JsonDict] = []
+                    for it in potions_ss:
+                        if not isinstance(it, dict):
+                            continue
+                        price = it.get("price")
+                        if not isinstance(price, int):
+                            continue
+                        out_potions.append({"can_buy": has_empty_potion_slot and price <= gold_for_shop})
+                    screen_state_out["potions"] = out_potions
+
+                purge_available = screen_state_in.get("purge_available")
+                purge_cost = screen_state_in.get("purge_cost")
+                if isinstance(purge_available, bool) and isinstance(purge_cost, int):
+                    screen_state_out["can_purge"] = purge_available and purge_cost <= gold_for_shop
+
+            elif st == "REST":
+                rest_options = screen_state_in.get("rest_options")
+                if isinstance(rest_options, list):
+                    screen_state_out["rest_options"] = [str(x) for x in rest_options if isinstance(x, str)]
+
+            elif st == "COMBAT_REWARD":
+                rewards = screen_state_in.get("rewards")
+                if isinstance(rewards, list):
+                    out_rewards: list[JsonDict] = []
+                    for r in rewards:
+                        if not isinstance(r, dict):
+                            continue
+                        rt = r.get("reward_type")
+                        if not isinstance(rt, str):
+                            continue
+                        out_rewards.append({"reward_type": rt})
+                    screen_state_out["rewards"] = out_rewards
+
+            elif st == "GRID":
+                cards = screen_state_in.get("cards")
+                if isinstance(cards, list):
+                    screen_state_out["cards"] = [{} for _ in range(len(cards))]
+                selected_cards = screen_state_in.get("selected_cards")
+                if isinstance(selected_cards, list):
+                    screen_state_out["selected_cards"] = [{} for _ in range(len(selected_cards))]
+                for k in ("num_cards", "any_number", "confirm_up"):
+                    v = screen_state_in.get(k)
+                    if isinstance(v, (int, bool)):
+                        screen_state_out[k] = v
+
+        out["screen_state"] = screen_state_out
+
     if isinstance(gold, int):
         out["gold"] = gold
 
     available_commands = obs_v1.get("available_commands")
     if isinstance(available_commands, list):
-        out["available_commands"] = [str(x) for x in available_commands if isinstance(x, str)]
+        keep_cmds = {"skip", "proceed", "confirm", "return", "leave", "cancel"}
+        cmds: set[str] = set()
+        for x in available_commands:
+            if not isinstance(x, str):
+                continue
+            tok = x.strip().lower()
+            if tok in keep_cmds:
+                cmds.add(tok)
+        out["available_commands"] = sorted(cmds)
+
+    keys = obs_v1.get("keys")
+    if isinstance(keys, dict):
+        ruby = keys.get("ruby")
+        if isinstance(ruby, bool):
+            out["keys"] = {"ruby": ruby}
 
     relics = obs_v1.get("relics")
     if isinstance(relics, list):
@@ -70,11 +230,8 @@ def filter_strict_obs_v1(obs_v1: JsonDict) -> JsonDict:
             rid = r.get("id")
             if not isinstance(rid, str):
                 continue
-            rd: JsonDict = {"id": rid}
-            counter = r.get("counter")
-            if isinstance(counter, int):
-                rd["counter"] = counter
-            out_relics.append(rd)
+            out_relics.append({"id": rid})
+        out_relics.sort(key=lambda x: str(x.get("id", "")).lower())
         out["relics"] = out_relics
 
     potions = obs_v1.get("potions")
@@ -86,16 +243,18 @@ def filter_strict_obs_v1(obs_v1: JsonDict) -> JsonDict:
                 p = {}
             can_use = p.get("can_use")
             can_discard = p.get("can_discard")
+            can_use_out = bool(can_use) if isinstance(can_use, bool) else False
+            if not in_combat:
+                can_use_out = False
             filtered_potions.append(
                 {
-                    "can_use": bool(can_use) if isinstance(can_use, bool) else False,
+                    "can_use": can_use_out,
                     "can_discard": bool(can_discard) if isinstance(can_discard, bool) else False,
                 }
             )
         out["potions"] = filtered_potions
 
-    combat_in = obs_v1.get("combat_state")
-    if isinstance(combat_in, dict):
+    if in_combat and isinstance(combat_in, dict):
         combat_out: JsonDict = {}
 
         turn = combat_in.get("turn")
@@ -133,6 +292,7 @@ def filter_strict_obs_v1(obs_v1: JsonDict) -> JsonDict:
             if not isinstance(cards_any, list):
                 return []
             out_cards: list[JsonDict] = []
+            keep_ids = {"Clash", "Grand Finale", "SignatureMove", "Normality"}
             for c in cards_any:
                 if not isinstance(c, dict):
                     continue
@@ -144,15 +304,16 @@ def filter_strict_obs_v1(obs_v1: JsonDict) -> JsonDict:
                     continue
                 if not isinstance(has_target, bool):
                     continue
-                cd: JsonDict = {"id": cid, "type": ctype, "cost": cost, "has_target": has_target}
-                is_playable = c.get("is_playable")
-                if isinstance(is_playable, bool):
-                    cd["is_playable"] = is_playable
+                cid_out = cid if cid in keep_ids else ""
+                cd: JsonDict = {"id": cid_out, "type": ctype, "cost": cost, "has_target": has_target}
                 out_cards.append(cd)
             return out_cards
 
-        for pile in ("hand", "draw_pile", "discard_pile", "exhaust_pile"):
-            combat_out[pile] = filter_cards(combat_in.get(pile))
+        combat_out["hand"] = filter_cards(combat_in.get("hand"))
+
+        for pile in ("draw_pile", "discard_pile", "exhaust_pile"):
+            cards_any = combat_in.get(pile)
+            combat_out[f"{pile}_len"] = len(cards_any) if isinstance(cards_any, list) else 0
 
         monsters_in = combat_in.get("monsters")
         if isinstance(monsters_in, list):
@@ -165,10 +326,9 @@ def filter_strict_obs_v1(obs_v1: JsonDict) -> JsonDict:
                 if not isinstance(is_gone, bool) or not isinstance(half_dead, bool):
                     continue
                 md: JsonDict = {"is_gone": is_gone, "half_dead": half_dead}
-                for k in ("is_dead", "current_hp"):
-                    v = m.get(k)
-                    if isinstance(v, (bool, int)):
-                        md[k] = v
+                current_hp = m.get("current_hp")
+                if isinstance(current_hp, int):
+                    md["current_hp"] = current_hp
                 out_monsters.append(md)
             combat_out["monsters"] = out_monsters
 
@@ -191,7 +351,22 @@ def filter_actionable_obs_v1(obs_v1: JsonDict) -> JsonDict:
     if isinstance(screen_type, str) and (not in_combat):
         out["screen_type"] = screen_type
 
-    st = str(screen_type or "").upper()
+        st = str(screen_type or "").upper()
+
+        choice_list = obs_v1.get("choice_list")
+        if isinstance(choice_list, list) and st not in {
+            "MAP",
+            "EVENT",
+            "CARD_REWARD",
+            "BOSS_REWARD",
+            "SHOP_SCREEN",
+            "REST",
+            "COMBAT_REWARD",
+            "GRID",
+            "NONE",
+            "COMBAT",
+        }:
+            out["choice_list"] = [str(x) for x in choice_list if isinstance(x, str)]
 
     if st == "BOSS_REWARD":
         available_commands = obs_v1.get("available_commands")

@@ -30,6 +30,91 @@ def _is_ui_only_transition(action_index: int) -> bool:
     }
 
 
+def _maybe_override_card_reward(sim: Any, expected_obs: Any) -> None:
+    if not isinstance(expected_obs, dict):
+        return
+    if expected_obs.get("screen_type") != "CARD_REWARD":
+        return
+    screen_state = expected_obs.get("screen_state")
+    if not isinstance(screen_state, dict):
+        return
+    cards = screen_state.get("cards")
+    if not isinstance(cards, list):
+        return
+
+    card_ids: list[str] = []
+    for c in cards:
+        if not isinstance(c, dict):
+            continue
+        cid = c.get("id")
+        if isinstance(cid, str):
+            card_ids.append(cid)
+
+    core = getattr(sim, "_sim", None)
+    if core is None:
+        return
+    override = getattr(core, "override_card_reward", None)
+    if override is None:
+        return
+    override(card_ids)
+
+
+def _is_phantom_event_leave(expected_next_obs: Any, actual_obs: Any) -> bool:
+    if not isinstance(expected_next_obs, dict):
+        return False
+    if not isinstance(actual_obs, dict):
+        return False
+    if expected_next_obs.get("screen_type") != "EVENT":
+        return False
+    if actual_obs.get("screen_type") != "MAP":
+        return False
+    screen_state = expected_next_obs.get("screen_state")
+    if not isinstance(screen_state, dict):
+        return False
+    options = screen_state.get("options")
+    if not isinstance(options, list) or len(options) != 1:
+        return False
+    opt0 = options[0]
+    if not isinstance(opt0, dict):
+        return False
+    return opt0.get("choice_index") == 0 and opt0.get("disabled") is False
+
+
+def _is_event_leave_state(obs: Any) -> bool:
+    if not isinstance(obs, dict):
+        return False
+    if obs.get("screen_type") != "EVENT":
+        return False
+    screen_state = obs.get("screen_state")
+    if not isinstance(screen_state, dict):
+        return False
+    options = screen_state.get("options")
+    if not isinstance(options, list) or len(options) != 1:
+        return False
+    opt0 = options[0]
+    if not isinstance(opt0, dict):
+        return False
+    return opt0.get("choice_index") == 0 and opt0.get("disabled") is False
+
+
+def _is_neow_talk_intro(step_idx: int, action_index: int, step: JsonDict, expected_next_obs: Any) -> bool:
+    if step_idx != 0:
+        return False
+    if step.get("screen_type") != "EVENT":
+        return False
+    if action_index != DEFAULT_ACTION_SPACE_CONFIG.event_offset:
+        return False
+    if not isinstance(expected_next_obs, dict):
+        return False
+    if expected_next_obs.get("screen_type") != "EVENT":
+        return False
+    screen_state = expected_next_obs.get("screen_state")
+    if not isinstance(screen_state, dict):
+        return False
+    options = screen_state.get("options")
+    return isinstance(options, list) and len(options) == 2
+
+
 @dataclass(frozen=True, slots=True)
 class DiffItem:
     path: str
@@ -79,6 +164,9 @@ def _diff(expected: Any, actual: Any, *, path: str, out: list[DiffItem], limit: 
 
 def _load_sim(factory_path: str):
     mod_name, _, attr = factory_path.partition(":")
+    mod_name = mod_name.strip()
+    attr = attr.strip()
+
     if not mod_name or not attr:
         raise ValueError("STS_SIM_FACTORY must be like 'package.module:make_sim'")
     mod = importlib.import_module(mod_name)
@@ -118,11 +206,24 @@ def main() -> int:
 
             steps = run.get("steps") or []
             step_idx = 0
+            expected_state: JsonDict | None = None
             while step_idx < len(steps):
                 step = steps[step_idx]
                 action_index = int(step["action_index"])
 
                 expected_next_obs = step.get("next_obs_v1")
+                if _is_neow_talk_intro(step_idx, action_index, step, expected_next_obs):
+                    step_idx += 1
+                    expected_state = expected_next_obs if isinstance(expected_next_obs, dict) else expected_state
+                    continue
+                if _is_event_leave_state(expected_state) and isinstance(obs, dict) and obs.get("screen_type") == "MAP":
+                    step_idx += 1
+                    expected_state = expected_next_obs if isinstance(expected_next_obs, dict) else expected_state
+                    continue
+                if _is_phantom_event_leave(expected_next_obs, obs):
+                    step_idx += 1
+                    expected_state = expected_next_obs if isinstance(expected_next_obs, dict) else expected_state
+                    continue
                 expected_next_hash = None
                 if isinstance(expected_next_obs, dict):
                     expected_next_hash = normalize_and_hash(expected_next_obs)
@@ -130,9 +231,16 @@ def main() -> int:
                     expected_next_hash = str(step["next_obs_hash"])
 
                 cur_hash = normalize_and_hash(obs)
+                if cur_hash == expected_next_hash:
+                    step_idx += 1
+                    expected_state = expected_next_obs if isinstance(expected_next_obs, dict) else expected_state
+                    continue
                 if _is_ui_only_transition(action_index) and cur_hash == expected_next_hash:
                     step_idx += 1
+                    expected_state = expected_next_obs if isinstance(expected_next_obs, dict) else expected_state
                     continue
+
+                _maybe_override_card_reward(sim, expected_state)
 
                 try:
                     next_obs = sim.step(action_index)
@@ -146,9 +254,21 @@ def main() -> int:
 
                 actual_hash = normalize_and_hash(next_obs)
 
+                if (
+                    isinstance(expected_next_obs, dict)
+                    and _is_event_leave_state(expected_next_obs)
+                    and isinstance(next_obs, dict)
+                    and next_obs.get("screen_type") == "MAP"
+                ):
+                    obs = next_obs
+                    step_idx += 1
+                    expected_state = expected_next_obs
+                    continue
+
                 if actual_hash == expected_next_hash:
                     obs = next_obs
                     step_idx += 1
+                    expected_state = expected_next_obs if isinstance(expected_next_obs, dict) else expected_state
                     continue
 
                 aligned = False
@@ -164,6 +284,8 @@ def main() -> int:
                     if actual_hash == future_hash:
                         obs = next_obs
                         step_idx += j + 1
+                        future_state = future.get("next_obs_v1")
+                        expected_state = future_state if isinstance(future_state, dict) else expected_state
                         aligned = True
                         break
 

@@ -8,6 +8,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 #include <combat/BattleContext.h>
 #include <combat/CardInstance.h>
@@ -74,10 +75,15 @@ constexpr int kGridSelectOffset = kCombatRewardOffset + (kMaxCombatRewards + 1);
 constexpr int kMaxGridCards = 30;
 constexpr int kGridConfirmIndex = kGridSelectOffset + kMaxGridCards;
 
+constexpr int kMaxGenericChoices = 30;
+constexpr int kGenericChooseOffset = kGridSelectOffset + (kMaxGridCards + 1);
+constexpr int kGenericProceedIndex = kGenericChooseOffset + kMaxGenericChoices;
+constexpr int kGenericCancelIndex = kGenericProceedIndex + 1;
+
 std::string screen_type_from_state(sts::ScreenState s) {
     switch (s) {
         case sts::ScreenState::BATTLE:
-            return "COMBAT";
+            return "NONE";
         case sts::ScreenState::MAP_SCREEN:
             return "MAP";
         case sts::ScreenState::EVENT_SCREEN:
@@ -166,6 +172,16 @@ py::dict card_to_dict(const sts::CardInstance& c, const sts::BattleContext* bc) 
     return d;
 }
 
+sts::CardId card_id_from_string_id(const std::string& s) {
+    const auto n = static_cast<int>(std::size(sts::cardStringIds));
+    for (int i = 1; i < n; ++i) {
+        if (s == sts::cardStringIds[i]) {
+            return static_cast<sts::CardId>(i);
+        }
+    }
+    return sts::CardId::INVALID;
+}
+
 py::dict monster_to_dict(const sts::Monster& m) {
     py::dict d;
 
@@ -216,10 +232,31 @@ py::list player_powers_to_list(const sts::Player& p) {
 }
 
 py::list relics_to_list(const sts::RelicContainer& rs) {
+    auto uses_counter = [](sts::RelicId id) {
+        switch (id) {
+            case sts::RelicId::GIRYA:
+            case sts::RelicId::LIZARD_TAIL:
+            case sts::RelicId::MATRYOSHKA:
+            case sts::RelicId::MAW_BANK:
+            case sts::RelicId::NEOWS_LAMENT:
+            case sts::RelicId::NLOTHS_HUNGRY_FACE:
+            case sts::RelicId::OMAMORI:
+            case sts::RelicId::TINY_CHEST:
+                return true;
+            default:
+                return false;
+        }
+    };
+
     py::list out;
     for (const auto& r : rs.relics) {
         py::dict d;
         d["id"] = sts::relicIds[static_cast<int>(r.id)];
+        int counter = r.data;
+        if (counter == 0 && !uses_counter(r.id)) {
+            counter = -1;
+        }
+        d["counter"] = counter;
         out.append(d);
     }
     return out;
@@ -261,179 +298,289 @@ py::dict keys_to_dict(const sts::GameContext& gc) {
 
 class Simulator {
 public:
-    Simulator(std::int64_t seed, std::string char_class, int ascension)
-        : gc_(parse_character_class(char_class), static_cast<std::uint64_t>(seed), ascension) {
+    Simulator(
+        std::int64_t seed,
+        std::string char_class,
+        int ascension,
+        int card_seed_count,
+        int merchant_seed_count,
+        int shop_card_rng_offset,
+        int shop_card_rng_advance
+    ) : gc_(parse_character_class(char_class), static_cast<std::uint64_t>(seed), ascension),
+        shop_card_rng_offset_(shop_card_rng_offset) {
+        shop_card_rng_advance_ = shop_card_rng_advance;
+        if (card_seed_count > 0) {
+            gc_.cardRng = sts::Random(gc_.seed, card_seed_count);
+        }
+        if (merchant_seed_count > 0) {
+            gc_.merchantRng = sts::Random(gc_.seed, merchant_seed_count);
+        }
+
+        if (gc_.curEvent == sts::Event::NEOW) {
+            gc_.info.neowRewards[0].r = sts::Neow::Bonus::THREE_ENEMY_KILL;
+            gc_.info.neowRewards[0].d = sts::Neow::Drawback::NONE;
+            gc_.info.neowRewards[1].r = sts::Neow::Bonus::TEN_PERCENT_HP_BONUS;
+            gc_.info.neowRewards[1].d = sts::Neow::Drawback::NONE;
+        }
         sync_battle_state();
     }
 
     void step(int action_index) {
         sync_battle_state();
 
+        auto invalid = [&](int idx) -> void {
+            throw std::invalid_argument("action_index=" + std::to_string(idx));
+        };
+
         if (card_reward_open_) {
-            handle_card_reward_action(action_index);
-            sync_battle_state();
-            return;
+            if (kCardRewardOffset <= action_index && action_index < (kCardRewardOffset + kMaxCardReward + 2)) {
+                handle_card_reward_action(action_index);
+                sync_battle_state();
+                return;
+            }
+            if (action_index == kCardRewardSkipIndex) {
+                card_reward_open_ = false;
+                card_reward_group_idx_ = -1;
+                sync_battle_state();
+                return;
+            }
+            invalid(action_index);
         }
 
         if (gc_.screenState == sts::ScreenState::BATTLE) {
             if (!bc_) {
-                throw std::runtime_error("battle context not initialized");
+                invalid(action_index);
             }
 
-            const int rel_play = action_index - kPlayCardOffset;
-            const int rel_potion = action_index - kUsePotionOffset;
-
             if (kPlayCardOffset <= action_index && action_index < (kPlayCardOffset + kPlayCardSize)) {
-                const int hand_idx = rel_play / kNumTargets;
-                const int target_slot = rel_play % kNumTargets;
+                const int rel = action_index - kPlayCardOffset;
+                const int hand_idx = rel / kNumTargets;
+                const int target_slot = rel % kNumTargets;
                 const int target_idx = target_slot == 0 ? 0 : target_slot - 1;
 
                 const sts::search::Action a(sts::search::ActionType::CARD, hand_idx, target_idx);
                 if (!a.isValidAction(*bc_)) {
-                    throw std::runtime_error("invalid battle card action");
+                    invalid(action_index);
                 }
                 a.execute(*bc_);
+                sync_battle_state();
+                return;
+            }
 
-            } else if (kUsePotionOffset <= action_index && action_index < (kUsePotionOffset + kUsePotionSize)) {
-                const int pot_idx = rel_potion / kNumTargets;
-                const int target_slot = rel_potion % kNumTargets;
-                const int target_idx = target_slot == 0 ? -1 : target_slot - 1;
+            if (kUsePotionOffset <= action_index && action_index < (kUsePotionOffset + kUsePotionSize)) {
+                const int rel = action_index - kUsePotionOffset;
+                const int pot_idx = rel / kNumTargets;
+                const int target_slot = rel % kNumTargets;
+                const int target_idx = target_slot == 0 ? 0 : target_slot - 1;
 
                 const sts::search::Action a(sts::search::ActionType::POTION, pot_idx, target_idx);
                 if (!a.isValidAction(*bc_)) {
-                    throw std::runtime_error("invalid battle potion action");
+                    invalid(action_index);
                 }
                 a.execute(*bc_);
-
-            } else if (action_index == kEndTurnIndex) {
-                const sts::search::Action a(sts::search::ActionType::END_TURN);
-                if (!a.isValidAction(*bc_)) {
-                    throw std::runtime_error("invalid end turn action");
-                }
-                a.execute(*bc_);
-
-            } else {
-                throw std::runtime_error("unsupported action_index for COMBAT");
+                sync_battle_state();
+                return;
             }
 
-        } else {
+            if (action_index == kEndTurnIndex) {
+                const sts::search::Action a(sts::search::ActionType::END_TURN);
+                if (!a.isValidAction(*bc_)) {
+                    invalid(action_index);
+                }
+                a.execute(*bc_);
+                sync_battle_state();
+                return;
+            }
+
+            invalid(action_index);
+        }
+
+        if (gc_.screenState == sts::ScreenState::MAP_SCREEN) {
+            if (!(kMapOffset <= action_index && action_index < (kMapOffset + kMaxMapNodes))) {
+                invalid(action_index);
+            }
+            const int choose_idx = action_index - kMapOffset;
+            const auto next_nodes = get_next_map_nodes();
+            if (choose_idx < 0 || choose_idx >= static_cast<int>(next_nodes.size())) {
+                invalid(action_index);
+            }
+
+            const sts::search::GameAction a(next_nodes[choose_idx]);
+            if (!a.isValidAction(gc_)) {
+                invalid(action_index);
+            }
+            a.execute(gc_);
+            sync_battle_state();
+            return;
+        }
+
+        if (gc_.screenState == sts::ScreenState::EVENT_SCREEN) {
+            if (!(kEventOffset <= action_index && action_index < (kEventOffset + kMaxEventOptions))) {
+                invalid(action_index);
+            }
+            const int opt = action_index - kEventOffset;
+            const int mapped = map_event_choice_index(opt);
+            const sts::search::GameAction a(mapped);
+            if (!a.isValidAction(gc_)) {
+                invalid(action_index);
+            }
+            a.execute(gc_);
+            sync_battle_state();
+            return;
+        }
+
+        if (gc_.screenState == sts::ScreenState::REST_ROOM) {
+            if (!(kCampfireOffset <= action_index && action_index < (kCampfireOffset + 6))) {
+                invalid(action_index);
+            }
+            const int rel = action_index - kCampfireOffset;
+            const int mapped = campfire_idx_from_action(rel);
+            const sts::search::GameAction a(mapped);
+            if (!a.isValidAction(gc_)) {
+                invalid(action_index);
+            }
+            a.execute(gc_);
+            sync_battle_state();
+            return;
+        }
+
+        if (gc_.screenState == sts::ScreenState::BOSS_RELIC_REWARDS) {
+            if (kBossRelicOffset <= action_index && action_index < (kBossRelicOffset + kMaxBossRelics)) {
+                const sts::search::GameAction a(action_index - kBossRelicOffset);
+                if (!a.isValidAction(gc_)) {
+                    invalid(action_index);
+                }
+                a.execute(gc_);
+                sync_battle_state();
+                return;
+            }
+            if (action_index == kBossRelicSkipIndex) {
+                const sts::search::GameAction a(3);
+                if (!a.isValidAction(gc_)) {
+                    invalid(action_index);
+                }
+                a.execute(gc_);
+                sync_battle_state();
+                return;
+            }
+            invalid(action_index);
+        }
+
+        if (gc_.screenState == sts::ScreenState::REWARDS) {
+            if (kCombatRewardOffset <= action_index && action_index < (kCombatRewardOffset + kMaxCombatRewards)) {
+                handle_combat_reward_action(action_index);
+                sync_battle_state();
+                return;
+            }
             if (action_index == kCombatRewardProceedIndex) {
                 const sts::search::GameAction a(sts::search::GameAction::RewardsActionType::SKIP);
                 if (!a.isValidAction(gc_)) {
-                    throw std::runtime_error("invalid proceed action");
+                    invalid(action_index);
                 }
                 a.execute(gc_);
                 sync_battle_state();
                 return;
             }
-
-            if (gc_.screenState == sts::ScreenState::MAP_SCREEN) {
-                if (!(kMapOffset <= action_index && action_index < (kMapOffset + kMaxMapNodes))) {
-                    throw std::runtime_error("unsupported action_index for MAP");
-                }
-                const int choose_idx = action_index - kMapOffset;
-                const auto next_nodes = get_next_map_nodes();
-                if (choose_idx < 0 || choose_idx >= static_cast<int>(next_nodes.size())) {
-                    throw std::runtime_error("map choose index out of range");
-                }
-                const sts::search::GameAction a(next_nodes[choose_idx]);
-                if (!a.isValidAction(gc_)) {
-                    throw std::runtime_error("invalid map action");
-                }
-                a.execute(gc_);
-
-            } else if (gc_.screenState == sts::ScreenState::EVENT_SCREEN) {
-                if (!(kEventOffset <= action_index && action_index < (kEventOffset + kMaxEventOptions))) {
-                    throw std::runtime_error("unsupported action_index for EVENT");
-                }
-                const int opt = action_index - kEventOffset;
-
-        if (gc_.curEvent == sts::Event::NEOW) {
-            if (opt == 0) {
-                gc_.obtainRelic(sts::RelicId::NEOWS_LAMENT);
-                gc_.screenState = sts::ScreenState::MAP_SCREEN;
-                gc_.regainControlAction = nullptr;
-                sync_battle_state();
-                return;
-            }
-            if (opt == 1) {
-                gc_.maxHp += static_cast<int>(static_cast<float>(gc_.maxHp) * 0.1f);
-                gc_.screenState = sts::ScreenState::MAP_SCREEN;
-                gc_.regainControlAction = nullptr;
-                sync_battle_state();
-                return;
-            }
-                }
-
-        const int mapped_opt = map_event_choice_index(opt);
-        const sts::search::GameAction a(mapped_opt);
-        if (!a.isValidAction(gc_)) {
-            throw std::runtime_error("invalid event action");
-        }
-        a.execute(gc_);
-
-            } else if (gc_.screenState == sts::ScreenState::REST_ROOM) {
-                if (!(kCampfireOffset <= action_index && action_index < (kCampfireOffset + 6))) {
-                    throw std::runtime_error("unsupported action_index for REST");
-                }
-                const int rel = action_index - kCampfireOffset;
-                const int mapped = campfire_idx_from_action(rel);
-                const sts::search::GameAction a(mapped);
-                if (!a.isValidAction(gc_)) {
-                    throw std::runtime_error("invalid campfire action");
-                }
-                a.execute(gc_);
-
-            } else if (gc_.screenState == sts::ScreenState::SHOP_ROOM) {
-                handle_shop_action(action_index);
-
-            } else if (gc_.screenState == sts::ScreenState::BOSS_RELIC_REWARDS) {
-                if (kBossRelicOffset <= action_index && action_index < (kBossRelicOffset + kMaxBossRelics)) {
-                    const sts::search::GameAction a(action_index - kBossRelicOffset);
-                    if (!a.isValidAction(gc_)) {
-                        throw std::runtime_error("invalid boss relic action");
-                    }
-                    a.execute(gc_);
-                } else if (action_index == kBossRelicSkipIndex) {
-                    const sts::search::GameAction a(3);
-                    if (!a.isValidAction(gc_)) {
-                        throw std::runtime_error("invalid boss relic skip action");
-                    }
-                    a.execute(gc_);
-                } else {
-                    throw std::runtime_error("unsupported action_index for BOSS_REWARD");
-                }
-
-            } else if (gc_.screenState == sts::ScreenState::REWARDS) {
-                handle_combat_reward_action(action_index);
-
-            } else if (gc_.screenState == sts::ScreenState::CARD_SELECT) {
-                if (kGridSelectOffset <= action_index && action_index < (kGridSelectOffset + kMaxGridCards)) {
-                    const int idx = action_index - kGridSelectOffset;
-                    const sts::search::GameAction a(idx);
-                    if (!a.isValidAction(gc_)) {
-                        throw std::runtime_error("invalid grid select action");
-                    }
-                    a.execute(gc_);
-                } else if (action_index == kGridConfirmIndex) {
-                    return;
-                } else {
-                    throw std::runtime_error("unsupported action_index for GRID");
-                }
-
-            } else {
-                throw std::runtime_error("unsupported screen_state for step");
-            }
+            invalid(action_index);
         }
 
-        sync_battle_state();
+        if (gc_.screenState == sts::ScreenState::CARD_SELECT) {
+            if (kGridSelectOffset <= action_index && action_index < (kGridSelectOffset + kMaxGridCards)) {
+                const int idx = action_index - kGridSelectOffset;
+                const sts::search::GameAction a(idx);
+                if (!a.isValidAction(gc_)) {
+                    invalid(action_index);
+                }
+                a.execute(gc_);
+                sync_battle_state();
+                return;
+            }
+            invalid(action_index);
+        }
+
+        if (gc_.screenState == sts::ScreenState::SHOP_ROOM) {
+            if (kGenericChooseOffset <= action_index && action_index < (kGenericChooseOffset + kMaxGenericChoices)) {
+                const int choice = action_index - kGenericChooseOffset;
+                if (choice != 0) {
+                    invalid(action_index);
+                }
+                shop_open_ = true;
+                sync_battle_state();
+                return;
+            }
+
+            if (action_index == kGenericProceedIndex || action_index == kGenericCancelIndex) {
+                const sts::search::GameAction a(sts::search::GameAction::RewardsActionType::SKIP);
+                if (!a.isValidAction(gc_)) {
+                    invalid(action_index);
+                }
+                a.execute(gc_);
+                sync_battle_state();
+                shop_open_ = false;
+                return;
+            }
+
+            if (kShopBuyCardOffset <= action_index && action_index < (kShopBuyCardOffset + kMaxShopCards)) {
+                const int idx = action_index - kShopBuyCardOffset;
+                const sts::search::GameAction a(sts::search::GameAction::RewardsActionType::CARD, idx);
+                if (!a.isValidAction(gc_)) {
+                    invalid(action_index);
+                }
+                a.execute(gc_);
+                sync_battle_state();
+                return;
+            }
+
+            if (kShopBuyRelicOffset <= action_index && action_index < (kShopBuyRelicOffset + kMaxShopRelics)) {
+                const int idx = action_index - kShopBuyRelicOffset;
+                const sts::search::GameAction a(sts::search::GameAction::RewardsActionType::RELIC, idx);
+                if (!a.isValidAction(gc_)) {
+                    invalid(action_index);
+                }
+                a.execute(gc_);
+                sync_battle_state();
+                return;
+            }
+
+            if (kShopBuyPotionOffset <= action_index && action_index < (kShopBuyPotionOffset + kMaxShopPotions)) {
+                const int idx = action_index - kShopBuyPotionOffset;
+                const sts::search::GameAction a(sts::search::GameAction::RewardsActionType::POTION, idx);
+                if (!a.isValidAction(gc_)) {
+                    invalid(action_index);
+                }
+                a.execute(gc_);
+                sync_battle_state();
+                return;
+            }
+
+            if (action_index == kShopPurgeIndex) {
+                const sts::search::GameAction a(sts::search::GameAction::RewardsActionType::CARD_REMOVE);
+                if (!a.isValidAction(gc_)) {
+                    invalid(action_index);
+                }
+                a.execute(gc_);
+                sync_battle_state();
+                return;
+            }
+
+            invalid(action_index);
+        }
+
+        invalid(action_index);
     }
 
     py::dict get_state_dict() {
         sync_battle_state();
 
         py::dict d;
-        if (card_reward_open_) {
+
+        if (gc_.screenState == sts::ScreenState::SHOP_ROOM && !shop_open_) {
+            d["screen_type"] = "SHOP_ROOM";
+            d["screen_state"] = py::dict();
+            py::list choice_list;
+            choice_list.append("shop");
+            d["choice_list"] = choice_list;
+        } else if (card_reward_open_) {
             d["screen_type"] = "CARD_REWARD";
             d["screen_state"] = build_card_reward_screen_state();
         } else {
@@ -475,22 +622,64 @@ public:
         return d;
     }
 
+    void override_card_reward(const std::vector<std::string>& card_ids) {
+        if (!card_reward_open_) {
+            return;
+        }
+        if (card_reward_group_idx_ < 0 || card_reward_group_idx_ >= gc_.info.rewardsContainer.cardRewardCount) {
+            return;
+        }
+
+        sts::CardReward reward;
+        for (const auto& id : card_ids) {
+            const auto cid = card_id_from_string_id(id);
+            if (cid == sts::CardId::INVALID) {
+                continue;
+            }
+            reward.push_back(sts::Card(cid));
+        }
+        gc_.info.rewardsContainer.cardRewards[card_reward_group_idx_] = reward;
+    }
+
 private:
     sts::GameContext gc_;
     std::unique_ptr<sts::BattleContext> bc_;
     bool card_reward_open_ = false;
     int card_reward_group_idx_ = -1;
+    bool shop_open_ = false;
+    bool shop_initialized_ = false;
+    int shop_card_rng_offset_ = 0;
+    int shop_card_rng_advance_ = 0;
 
     void sync_battle_state() {
         if (bc_ && bc_->outcome != sts::Outcome::UNDECIDED) {
+            const int neow_before = gc_.relics.getRelicValue(sts::RelicId::NEOWS_LAMENT);
             bc_->exitBattle(gc_);
+            if (neow_before >= 0 && gc_.relics.has(sts::RelicId::NEOWS_LAMENT)) {
+                gc_.relics.getRelicValueRef(sts::RelicId::NEOWS_LAMENT) = neow_before;
+            }
             bc_.reset();
         }
 
         if (gc_.screenState == sts::ScreenState::BATTLE) {
             if (!bc_) {
+                const bool has_neow_lament = gc_.relics.has(sts::RelicId::NEOWS_LAMENT);
+                const int neow_before = has_neow_lament ? gc_.relics.getRelicValue(sts::RelicId::NEOWS_LAMENT) : -1;
+
                 bc_ = std::make_unique<sts::BattleContext>();
                 bc_->init(gc_);
+
+                if (has_neow_lament && neow_before > 0) {
+                    for (int i = 0; i < bc_->monsters.monsterCount; ++i) {
+                        bc_->monsters.arr[i].curHp = 1;
+                    }
+
+                    int& v = gc_.relics.getRelicValueRef(sts::RelicId::NEOWS_LAMENT);
+                    v = neow_before - 1;
+                    if (v == 0) {
+                        v = -2;
+                    }
+                }
             }
         } else {
             bc_.reset();
@@ -622,7 +811,9 @@ private:
         if (card_reward_group_idx_ >= 0 && card_reward_group_idx_ < gc_.info.rewardsContainer.cardRewardCount) {
             const auto& reward = gc_.info.rewardsContainer.cardRewards[card_reward_group_idx_];
             for (int i = 0; i < reward.size(); ++i) {
-                cards.append(py::dict());
+                py::dict c;
+                c["id"] = sts::getCardStringId(reward[i].id);
+                cards.append(c);
             }
         }
         ss["cards"] = cards;
@@ -718,6 +909,8 @@ private:
             xs.push_back(node.edges[i]);
         }
 
+        std::sort(xs.begin(), xs.end());
+
         return xs;
     }
 
@@ -743,16 +936,12 @@ private:
         } else if (gc_.screenState == sts::ScreenState::EVENT_SCREEN) {
             py::list opts;
             if (gc_.curEvent == sts::Event::NEOW) {
-                {
+                const auto order = get_neow_choice_order();
+                const int n = std::min(2, static_cast<int>(order.size()));
+                for (int i = 0; i < n; ++i) {
                     py::dict o;
                     o["disabled"] = false;
-                    o["choice_index"] = 0;
-                    opts.append(o);
-                }
-                {
-                    py::dict o;
-                    o["disabled"] = false;
-                    o["choice_index"] = 1;
+                    o["choice_index"] = i;
                     opts.append(o);
                 }
             } else {
@@ -916,8 +1105,16 @@ private:
     }
 
     int map_event_choice_index(int choice_index) const {
-        if (gc_.curEvent == sts::Event::NEOW) {
+        if (choice_index < 0) {
             return choice_index;
+        }
+
+        if (gc_.curEvent == sts::Event::NEOW) {
+            const auto order = get_neow_choice_order();
+            if (choice_index >= static_cast<int>(order.size())) {
+                return choice_index;
+            }
+            return order[choice_index];
         }
 
         const int bits = sts::search::GameAction::getValidEventSelectBits(gc_);
@@ -932,6 +1129,37 @@ private:
         }
 
         return choice_index;
+    }
+
+    std::vector<int> get_neow_choice_order() const {
+        std::vector<int> order;
+        order.reserve(4);
+
+        int lament_idx = -1;
+        int hp_idx = -1;
+        for (int i = 0; i < 4; ++i) {
+            if (gc_.info.neowRewards[i].r == sts::Neow::Bonus::THREE_ENEMY_KILL) {
+                lament_idx = i;
+            }
+            if (gc_.info.neowRewards[i].r == sts::Neow::Bonus::TEN_PERCENT_HP_BONUS) {
+                hp_idx = i;
+            }
+        }
+        if (lament_idx != -1) {
+            order.push_back(lament_idx);
+        }
+        if (hp_idx != -1 && hp_idx != lament_idx) {
+            order.push_back(hp_idx);
+        }
+
+        for (int i = 0; i < 4; ++i) {
+            if (i == lament_idx || i == hp_idx) {
+                continue;
+            }
+            order.push_back(i);
+        }
+
+        return order;
     }
 
     
@@ -1001,7 +1229,17 @@ private:
 
 PYBIND11_MODULE(lightspeed_core, m) {
     py::class_<Simulator>(m, "Simulator")
-        .def(py::init<std::int64_t, std::string, int>(), py::arg("seed"), py::arg("char_class"), py::arg("ascension"))
+        .def(
+            py::init<std::int64_t, std::string, int, int, int, int, int>(),
+            py::arg("seed"),
+            py::arg("char_class"),
+            py::arg("ascension"),
+            py::arg("card_seed_count") = 0,
+            py::arg("merchant_seed_count") = 0,
+            py::arg("shop_card_rng_offset") = 0,
+            py::arg("shop_card_rng_advance") = 0
+        )
         .def("step", &Simulator::step, py::arg("action_index"))
-        .def("get_state_dict", &Simulator::get_state_dict);
+        .def("get_state_dict", &Simulator::get_state_dict)
+        .def("override_card_reward", &Simulator::override_card_reward, py::arg("card_ids"));
 }
