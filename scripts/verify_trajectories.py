@@ -97,7 +97,7 @@ def _is_event_leave_state(obs: Any) -> bool:
     return opt0.get("choice_index") == 0 and opt0.get("disabled") is False
 
 
-def _is_neow_talk_intro(step_idx: int, action_index: int, step: JsonDict, expected_next_obs: Any) -> bool:
+def _is_neow_talk_intro(step_idx: int, action_index: int, step: JsonDict, expected_next_obs: Any, obs: Any) -> bool:
     if step_idx != 0:
         return False
     if step.get("screen_type") != "EVENT":
@@ -112,7 +112,18 @@ def _is_neow_talk_intro(step_idx: int, action_index: int, step: JsonDict, expect
     if not isinstance(screen_state, dict):
         return False
     options = screen_state.get("options")
-    return isinstance(options, list) and len(options) == 2
+    if not (isinstance(options, list) and len(options) == 2):
+        return False
+
+    if not isinstance(obs, dict):
+        return False
+    if obs.get("screen_type") != "EVENT":
+        return False
+    obs_state = obs.get("screen_state")
+    if not isinstance(obs_state, dict):
+        return False
+    obs_opts = obs_state.get("options")
+    return isinstance(obs_opts, list) and len(obs_opts) == 2
 
 
 @dataclass(frozen=True, slots=True)
@@ -212,7 +223,7 @@ def main() -> int:
                 action_index = int(step["action_index"])
 
                 expected_next_obs = step.get("next_obs_v1")
-                if _is_neow_talk_intro(step_idx, action_index, step, expected_next_obs):
+                if _is_neow_talk_intro(step_idx, action_index, step, expected_next_obs, obs):
                     step_idx += 1
                     expected_state = expected_next_obs if isinstance(expected_next_obs, dict) else expected_state
                     continue

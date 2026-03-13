@@ -197,7 +197,12 @@ py::dict monster_to_dict(const sts::Monster& m) {
 }
 
 py::list player_powers_to_list(const sts::Player& p) {
-    py::list out;
+    struct PowerRow {
+        std::string id;
+        int amount;
+    };
+
+    std::vector<PowerRow> rows;
 
     constexpr int n = static_cast<int>(std::size(playerStatusStrings));
     for (int i = 1; i < n; ++i) {
@@ -222,9 +227,22 @@ py::list player_powers_to_list(const sts::Player& p) {
             }
         }
 
+        std::string id;
+        if (s == PS::WEAK) {
+            id = "Weakened";
+        } else {
+            id = playerStatusStrings[i];
+        }
+        rows.push_back(PowerRow{std::move(id), amount});
+    }
+
+    std::sort(rows.begin(), rows.end(), [](const PowerRow& a, const PowerRow& b) { return a.id < b.id; });
+
+    py::list out;
+    for (const auto& r : rows) {
         py::dict pd;
-        pd["id"] = playerStatusStrings[i];
-        pd["amount"] = amount;
+        pd["id"] = r.id;
+        pd["amount"] = r.amount;
         out.append(pd);
     }
 
@@ -286,6 +304,30 @@ py::list potions_to_list(const sts::GameContext& gc) {
     return out;
 }
 
+py::list potions_to_list(const sts::BattleContext& bc) {
+    py::list out;
+
+    for (int i = 0; i < kMaxPotions; ++i) {
+        sts::Potion p = sts::Potion::EMPTY_POTION_SLOT;
+        if (i < bc.potionCapacity) {
+            p = bc.potions[i];
+        }
+
+        py::dict d;
+
+        const bool empty = (p == sts::Potion::EMPTY_POTION_SLOT);
+        const bool valid = (p != sts::Potion::INVALID) && (p != sts::Potion::FAIRY_POTION) && (!empty);
+
+        d["can_use"] = valid;
+        d["can_discard"] = !empty;
+        d["requires_target"] = valid ? potionRequiresTarget(p) : false;
+
+        out.append(d);
+    }
+
+    return out;
+}
+
 py::dict keys_to_dict(const sts::GameContext& gc) {
     py::dict d;
     d["ruby"] = gc.redKey;
@@ -321,6 +363,7 @@ public:
             gc_.info.neowRewards[0].d = sts::Neow::Drawback::NONE;
             gc_.info.neowRewards[1].r = sts::Neow::Bonus::TEN_PERCENT_HP_BONUS;
             gc_.info.neowRewards[1].d = sts::Neow::Drawback::NONE;
+            neow_talk_pending_ = true;
         }
         sync_battle_state();
     }
@@ -331,6 +374,21 @@ public:
         auto invalid = [&](int idx) -> void {
             throw std::invalid_argument("action_index=" + std::to_string(idx));
         };
+
+        if (bc_ && bc_->outcome == sts::Outcome::PLAYER_LOSS) {
+            if (action_index == kGenericProceedIndex) {
+                bc_.reset();
+                card_reward_open_ = false;
+                card_reward_group_idx_ = -1;
+                shop_open_ = false;
+                shop_initialized_ = false;
+                gc_ = sts::GameContext(gc_.cc, gc_.seed, gc_.ascension);
+                neow_talk_pending_ = (gc_.curEvent == sts::Event::NEOW);
+                sync_battle_state();
+                return;
+            }
+            invalid(action_index);
+        }
 
         if (card_reward_open_) {
             if (kCardRewardOffset <= action_index && action_index < (kCardRewardOffset + kMaxCardReward + 2)) {
@@ -419,6 +477,16 @@ public:
                 invalid(action_index);
             }
             const int opt = action_index - kEventOffset;
+
+            if (gc_.curEvent == sts::Event::NEOW && neow_talk_pending_) {
+                if (opt != 0) {
+                    invalid(action_index);
+                }
+                neow_talk_pending_ = false;
+                sync_battle_state();
+                return;
+            }
+
             const int mapped = map_event_choice_index(opt);
             const sts::search::GameAction a(mapped);
             if (!a.isValidAction(gc_)) {
@@ -574,7 +642,10 @@ public:
 
         py::dict d;
 
-        if (gc_.screenState == sts::ScreenState::SHOP_ROOM && !shop_open_) {
+        if (bc_ && bc_->outcome == sts::Outcome::PLAYER_LOSS) {
+            d["screen_type"] = "GAME_OVER";
+            d["screen_state"] = py::dict();
+        } else if (gc_.screenState == sts::ScreenState::SHOP_ROOM && !shop_open_) {
             d["screen_type"] = "SHOP_ROOM";
             d["screen_state"] = py::dict();
             py::list choice_list;
@@ -590,7 +661,11 @@ public:
 
         d["gold"] = gc_.gold;
         d["relics"] = relics_to_list(gc_.relics);
-        d["potions"] = potions_to_list(gc_);
+        if (gc_.screenState == sts::ScreenState::BATTLE && bc_) {
+            d["potions"] = potions_to_list(*bc_);
+        } else {
+            d["potions"] = potions_to_list(gc_);
+        }
         d["keys"] = keys_to_dict(gc_);
 
         if (gc_.screenState == sts::ScreenState::REWARDS) {
@@ -650,8 +725,13 @@ private:
     bool shop_initialized_ = false;
     int shop_card_rng_offset_ = 0;
     int shop_card_rng_advance_ = 0;
+    bool neow_talk_pending_ = false;
 
     void sync_battle_state() {
+        if (bc_ && bc_->outcome == sts::Outcome::PLAYER_LOSS) {
+            return;
+        }
+
         if (bc_ && bc_->outcome != sts::Outcome::UNDECIDED) {
             const int neow_before = gc_.relics.getRelicValue(sts::RelicId::NEOWS_LAMENT);
             bc_->exitBattle(gc_);
@@ -682,11 +762,6 @@ private:
                 }
             }
         } else {
-            bc_.reset();
-        }
-
-        if (bc_ && bc_->outcome != sts::Outcome::UNDECIDED) {
-            bc_->exitBattle(gc_);
             bc_.reset();
         }
     }
@@ -936,13 +1011,20 @@ private:
         } else if (gc_.screenState == sts::ScreenState::EVENT_SCREEN) {
             py::list opts;
             if (gc_.curEvent == sts::Event::NEOW) {
-                const auto order = get_neow_choice_order();
-                const int n = std::min(2, static_cast<int>(order.size()));
-                for (int i = 0; i < n; ++i) {
+                if (neow_talk_pending_) {
                     py::dict o;
                     o["disabled"] = false;
-                    o["choice_index"] = i;
+                    o["choice_index"] = 0;
                     opts.append(o);
+                } else {
+                    const auto order = get_neow_choice_order();
+                    const int n = std::min(2, static_cast<int>(order.size()));
+                    for (int i = 0; i < n; ++i) {
+                        py::dict o;
+                        o["disabled"] = false;
+                        o["choice_index"] = i;
+                        opts.append(o);
+                    }
                 }
             } else {
                 const int bits = sts::search::GameAction::getValidEventSelectBits(gc_);
