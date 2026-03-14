@@ -3,6 +3,7 @@ __pycache__/
 *.pyo
 *.pyd
 *.pyo
+_tmp_*.py
 
 .venv/
 venv/
@@ -24,7 +25,10 @@ trajectories/
 .DS_Store
 Thumbs.db
 
-external/
+# keep for submodule
+external/*
+!external/sts_lightspeed
+!external/sts_lightspeed/
 tools/
 
 build/

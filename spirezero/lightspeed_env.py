@@ -18,8 +18,20 @@ _BASE_COMMANDS: tuple[str, ...] = ("key", "click", "wait", "state")
 
 def _synthesize_available_commands(obs_v1: JsonDict) -> list[str]:
     screen_type = str(obs_v1.get("screen_type", "NONE")).upper()
+
+    screen_state = obs_v1.get("screen_state")
+    if not isinstance(screen_state, dict):
+        screen_state = {}
     if screen_type == "GAME_OVER":
         return ["proceed", *_BASE_COMMANDS]
+
+    if screen_type == "HAND_SELECT":
+        cmds: list[str] = ["choose"]
+        can_pick_zero = screen_state.get("can_pick_zero")
+        if isinstance(can_pick_zero, bool) and can_pick_zero:
+            cmds.append("cancel")
+        cmds.extend(_BASE_COMMANDS)
+        return cmds
 
     if isinstance(obs_v1.get("combat_state"), dict):
         return ["play", "end", *_BASE_COMMANDS]
@@ -33,10 +45,6 @@ def _synthesize_available_commands(obs_v1: JsonDict) -> list[str]:
             if p.get("can_discard") is True:
                 has_player_potion = True
                 break
-
-    screen_state = obs_v1.get("screen_state")
-    if not isinstance(screen_state, dict):
-        screen_state = {}
 
     if screen_type == "MAP":
         return ["choose", "return", *_BASE_COMMANDS]

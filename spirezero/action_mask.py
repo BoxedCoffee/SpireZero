@@ -254,6 +254,15 @@ def get_legal_action_mask(obs_v1: dict[str, Any]) -> np.ndarray:
     screen_type = str(obs_v1.get("screen_type", "NONE")).upper()
     screen_state = obs_v1.get("screen_state") or {}
 
+    if screen_type == "HAND_SELECT" and isinstance(screen_state, dict):
+        hand = screen_state.get("hand")
+        n = len(hand) if isinstance(hand, list) else 0
+        for i in range(min(n, cfg.max_generic_choices)):
+            mask[cfg.generic_choose_offset + i] = True
+        if screen_state.get("can_pick_zero") is True:
+            mask[cfg.generic_cancel_index] = True
+        return mask
+
     relic_ids = _collect_ids(obs_v1.get("relics"), key="id")
     power_ids = _collect_ids(_get_in(obs_v1, ("combat_state", "player", "powers")), key="id")
 

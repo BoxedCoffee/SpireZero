@@ -417,6 +417,20 @@ public:
             throw std::invalid_argument("action_index=" + std::to_string(idx));
         };
 
+        if (gc_.screenState == sts::ScreenState::BATTLE && bc_ && bc_->inputState == sts::InputState::CARD_SELECT) {
+            if (kGenericChooseOffset <= action_index && action_index < (kGenericChooseOffset + kMaxGenericChoices)) {
+                const int idx = action_index - kGenericChooseOffset;
+                const sts::search::Action a(sts::search::ActionType::SINGLE_CARD_SELECT, idx);
+                if (!a.isValidAction(*bc_)) {
+                    invalid(action_index);
+                }
+                a.execute(*bc_);
+                sync_battle_state();
+                return;
+            }
+            invalid(action_index);
+        }
+
         if (bc_ && bc_->outcome == sts::Outcome::PLAYER_LOSS) {
             if (action_index == kGenericProceedIndex) {
                 bc_.reset();
@@ -602,6 +616,11 @@ public:
             a.execute(gc_);
             if (gc_.screenState == sts::ScreenState::CARD_SELECT) {
                 grid_from_rest_ = true;
+            } else if (gc_.screenState == sts::ScreenState::MAP_SCREEN) {
+                campfire_proceed_pending_ = true;
+                gc_.screenState = sts::ScreenState::REST_ROOM;
+            } else if (gc_.screenState == sts::ScreenState::REST_ROOM) {
+                campfire_proceed_pending_ = true;
             }
             sync_battle_state();
             return;
@@ -767,7 +786,10 @@ public:
 
         py::dict d;
 
-        if (bc_ && bc_->outcome == sts::Outcome::PLAYER_LOSS) {
+        if (gc_.screenState == sts::ScreenState::BATTLE && bc_ && bc_->inputState == sts::InputState::CARD_SELECT) {
+            d["screen_type"] = "HAND_SELECT";
+            d["screen_state"] = build_hand_select_state_dict(*bc_);
+        } else if (bc_ && bc_->outcome == sts::Outcome::PLAYER_LOSS) {
             d["screen_type"] = "GAME_OVER";
             d["screen_state"] = py::dict();
         } else if (gc_.outcome == sts::GameOutcome::PLAYER_LOSS) {
@@ -1109,6 +1131,22 @@ private:
         combat["monsters"] = monsters;
 
         return combat;
+    }
+
+    py::dict build_hand_select_state_dict(const sts::BattleContext& bc) const {
+        py::dict ss;
+        ss["can_pick_zero"] = static_cast<bool>(bc.cardSelectInfo.canPickZero);
+        ss["max_cards"] = bc.cardSelectInfo.pickCount;
+
+        py::list hand;
+        for (int i = 0; i < bc.cards.cardsInHand; ++i) {
+            py::dict c;
+            c["id"] = sts::getCardStringId(bc.cards.hand[i].getId());
+            hand.append(c);
+        }
+        ss["hand"] = hand;
+        ss["selected"] = py::list();
+        return ss;
     }
 
     std::vector<int> get_next_map_nodes() const {

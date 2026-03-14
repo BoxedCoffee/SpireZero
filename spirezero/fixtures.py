@@ -58,6 +58,11 @@ def filter_strict_obs_v1(obs_v1: JsonDict) -> JsonDict:
     combat_in = obs_v1.get("combat_state")
     in_combat = isinstance(combat_in, dict)
 
+    if in_combat:
+        screen_type = obs_v1.get("screen_type")
+        if isinstance(screen_type, str) and screen_type.upper() == "HAND_SELECT":
+            out["screen_type"] = screen_type
+
     if not in_combat:
         screen_type = obs_v1.get("screen_type")
         if isinstance(screen_type, str):
