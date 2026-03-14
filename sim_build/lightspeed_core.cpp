@@ -882,6 +882,12 @@ public:
         }
         d["keys"] = keys_to_dict(gc_);
 
+        d["seed_count_treasure"] = gc_.treasureRng.counter;
+        d["seed_count_relic"] = gc_.relicRng.counter;
+        d["seed_count_potion"] = gc_.potionRng.counter;
+        d["seed_count_event"] = gc_.eventRng.counter;
+        d["seed_count_card"] = gc_.cardRng.counter;
+
         if (gc_.screenState == sts::ScreenState::REWARDS) {
             py::list choice_list;
             if (gc_.info.rewardsContainer.goldRewardCount > 0) {
