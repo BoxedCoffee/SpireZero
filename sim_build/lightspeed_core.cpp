@@ -420,7 +420,24 @@ public:
         if (gc_.screenState == sts::ScreenState::BATTLE && bc_ && bc_->inputState == sts::InputState::CARD_SELECT) {
             if (kGenericChooseOffset <= action_index && action_index < (kGenericChooseOffset + kMaxGenericChoices)) {
                 const int idx = action_index - kGenericChooseOffset;
-                const sts::search::Action a(sts::search::ActionType::SINGLE_CARD_SELECT, idx);
+
+                int mapped_idx = idx;
+                if (bc_->cardSelectInfo.cardSelectTask == sts::CardSelectTask::ARMAMENTS) {
+                    int cur = 0;
+                    mapped_idx = -1;
+                    for (int i = 0; i < bc_->cards.cardsInHand; ++i) {
+                        if (!bc_->cards.hand[i].canUpgrade()) {
+                            continue;
+                        }
+                        if (cur == idx) {
+                            mapped_idx = i;
+                            break;
+                        }
+                        cur += 1;
+                    }
+                }
+
+                const sts::search::Action a(sts::search::ActionType::SINGLE_CARD_SELECT, mapped_idx);
                 if (!a.isValidAction(*bc_)) {
                     invalid(action_index);
                 }
@@ -1100,11 +1117,7 @@ private:
         player["powers"] = player_powers_to_list(bc.player);
         combat["player"] = player;
 
-        py::list hand;
-        for (int i = 0; i < bc.cards.cardsInHand; ++i) {
-            hand.append(card_to_dict(bc.cards.hand[i], &bc));
-        }
-        combat["hand"] = hand;
+        combat["hand"] = build_combat_hand_list(bc);
 
         py::list draw_pile;
         for (const auto& c : bc.cards.drawPile) {
@@ -1133,16 +1146,48 @@ private:
         return combat;
     }
 
+    py::list build_combat_hand_list(const sts::BattleContext& bc) const {
+        py::list hand;
+
+        if (bc.inputState == sts::InputState::CARD_SELECT && bc.cardSelectInfo.cardSelectTask == sts::CardSelectTask::ARMAMENTS) {
+            for (int i = 0; i < bc.cards.cardsInHand; ++i) {
+                if (!bc.cards.hand[i].canUpgrade()) {
+                    continue;
+                }
+                hand.append(card_to_dict(bc.cards.hand[i], &bc));
+            }
+            return hand;
+        }
+
+        for (int i = 0; i < bc.cards.cardsInHand; ++i) {
+            hand.append(card_to_dict(bc.cards.hand[i], &bc));
+        }
+        return hand;
+    }
+
     py::dict build_hand_select_state_dict(const sts::BattleContext& bc) const {
         py::dict ss;
         ss["can_pick_zero"] = static_cast<bool>(bc.cardSelectInfo.canPickZero);
         ss["max_cards"] = bc.cardSelectInfo.pickCount;
 
         py::list hand;
-        for (int i = 0; i < bc.cards.cardsInHand; ++i) {
-            py::dict c;
-            c["id"] = sts::getCardStringId(bc.cards.hand[i].getId());
-            hand.append(c);
+        if (bc.cardSelectInfo.cardSelectTask == sts::CardSelectTask::ARMAMENTS) {
+            for (int i = 0; i < bc.cards.cardsInHand; ++i) {
+                if (!bc.cards.hand[i].canUpgrade()) {
+                    continue;
+                }
+                py::dict c;
+                c["id"] = sts::getCardStringId(bc.cards.hand[i].getId());
+                c["upgrades"] = static_cast<int>(bc.cards.hand[i].isUpgraded());
+                hand.append(c);
+            }
+        } else {
+            for (int i = 0; i < bc.cards.cardsInHand; ++i) {
+                py::dict c;
+                c["id"] = sts::getCardStringId(bc.cards.hand[i].getId());
+                c["upgrades"] = static_cast<int>(bc.cards.hand[i].isUpgraded());
+                hand.append(c);
+            }
         }
         ss["hand"] = hand;
         ss["selected"] = py::list();
