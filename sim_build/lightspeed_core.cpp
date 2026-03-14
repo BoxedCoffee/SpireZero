@@ -294,6 +294,7 @@ py::list potions_to_list(const sts::GameContext& gc) {
         const bool empty = (p == sts::Potion::EMPTY_POTION_SLOT);
         const bool valid = (p != sts::Potion::INVALID) && (p != sts::Potion::FAIRY_POTION) && (!empty);
 
+        d["id"] = sts::potionIds[static_cast<int>(p)];
         d["can_use"] = valid;
         d["can_discard"] = !empty;
         d["requires_target"] = valid ? potionRequiresTarget(p) : false;
@@ -318,6 +319,7 @@ py::list potions_to_list(const sts::BattleContext& bc) {
         const bool empty = (p == sts::Potion::EMPTY_POTION_SLOT);
         const bool valid = (p != sts::Potion::INVALID) && (p != sts::Potion::FAIRY_POTION) && (!empty);
 
+        d["id"] = sts::potionIds[static_cast<int>(p)];
         d["can_use"] = valid;
         d["can_discard"] = !empty;
         d["requires_target"] = valid ? potionRequiresTarget(p) : false;
@@ -487,12 +489,30 @@ public:
                 return;
             }
 
+            const int cur_hp_before = gc_.curHp;
+            const int max_hp_before = gc_.maxHp;
+            sts::Neow::Bonus neow_bonus = sts::Neow::Bonus::INVALID;
+
             const int mapped = map_event_choice_index(opt);
+            if (gc_.curEvent == sts::Event::NEOW && mapped >= 0 && mapped < 4) {
+                neow_bonus = gc_.info.neowRewards[mapped].r;
+            }
             const sts::search::GameAction a(mapped);
             if (!a.isValidAction(gc_)) {
                 invalid(action_index);
             }
             a.execute(gc_);
+
+            if (
+                gc_.curEvent == sts::Event::NEOW &&
+                (neow_bonus == sts::Neow::Bonus::TEN_PERCENT_HP_BONUS ||
+                 neow_bonus == sts::Neow::Bonus::TWENTY_PERCENT_HP_BONUS) &&
+                gc_.maxHp > max_hp_before &&
+                gc_.curHp == cur_hp_before
+            ) {
+                const int delta = gc_.maxHp - max_hp_before;
+                gc_.curHp = std::min(gc_.curHp + delta, gc_.maxHp);
+            }
             sync_battle_state();
             return;
         }
@@ -922,6 +942,9 @@ private:
 
         py::dict player;
         player["energy"] = bc.player.energy;
+        player["current_hp"] = bc.player.curHp;
+        player["max_hp"] = bc.player.maxHp;
+        player["block"] = bc.player.block;
         player["powers"] = player_powers_to_list(bc.player);
         combat["player"] = player;
 
@@ -1197,6 +1220,15 @@ private:
                 return choice_index;
             }
             return order[choice_index];
+        }
+
+        if (gc_.curEvent == sts::Event::LIVING_WALL) {
+            if (choice_index == 0) {
+                return 1;
+            }
+            if (choice_index == 1) {
+                return 0;
+            }
         }
 
         const int bits = sts::search::GameAction::getValidEventSelectBits(gc_);
