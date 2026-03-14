@@ -457,6 +457,8 @@ public:
                 shop_initialized_ = false;
                 gc_ = sts::GameContext(gc_.cc, gc_.seed, gc_.ascension);
                 neow_talk_pending_ = (gc_.curEvent == sts::Event::NEOW);
+                neow_leave_pending_ = false;
+                event_leave_pending_ = false;
                 sync_battle_state();
                 return;
             }
@@ -471,6 +473,8 @@ public:
                 shop_initialized_ = false;
                 gc_ = sts::GameContext(gc_.cc, gc_.seed, gc_.ascension);
                 neow_talk_pending_ = (gc_.curEvent == sts::Event::NEOW);
+                neow_leave_pending_ = false;
+                event_leave_pending_ = false;
                 sync_battle_state();
                 return;
             }
@@ -591,6 +595,26 @@ public:
                 return;
             }
 
+            if (gc_.curEvent == sts::Event::NEOW && neow_leave_pending_) {
+                if (opt != 0) {
+                    invalid(action_index);
+                }
+                neow_leave_pending_ = false;
+                gc_.screenState = sts::ScreenState::MAP_SCREEN;
+                sync_battle_state();
+                return;
+            }
+
+            if (gc_.curEvent != sts::Event::NEOW && event_leave_pending_) {
+                if (opt != 0) {
+                    invalid(action_index);
+                }
+                event_leave_pending_ = false;
+                gc_.screenState = sts::ScreenState::MAP_SCREEN;
+                sync_battle_state();
+                return;
+            }
+
             const int cur_hp_before = gc_.curHp;
             const int max_hp_before = gc_.maxHp;
             sts::Neow::Bonus neow_bonus = sts::Neow::Bonus::INVALID;
@@ -599,11 +623,23 @@ public:
             if (gc_.curEvent == sts::Event::NEOW && mapped >= 0 && mapped < 4) {
                 neow_bonus = gc_.info.neowRewards[mapped].r;
             }
+            const bool neow_reward_pick = (gc_.curEvent == sts::Event::NEOW);
+
             const sts::search::GameAction a(mapped);
             if (!a.isValidAction(gc_)) {
                 invalid(action_index);
             }
             a.execute(gc_);
+
+            if (neow_reward_pick && gc_.screenState == sts::ScreenState::MAP_SCREEN) {
+                neow_leave_pending_ = true;
+                gc_.screenState = sts::ScreenState::EVENT_SCREEN;
+            }
+
+            if (!neow_reward_pick && gc_.screenState == sts::ScreenState::MAP_SCREEN) {
+                event_leave_pending_ = true;
+                gc_.screenState = sts::ScreenState::EVENT_SCREEN;
+            }
 
             if (
                 gc_.curEvent == sts::Event::NEOW &&
@@ -906,6 +942,8 @@ private:
     int shop_card_rng_offset_ = 0;
     int shop_card_rng_advance_ = 0;
     bool neow_talk_pending_ = false;
+    bool neow_leave_pending_ = false;
+    bool event_leave_pending_ = false;
     bool grid_confirm_up_ = false;
     int grid_selected_idx_ = -1;
     bool grid_from_rest_ = false;
@@ -1252,6 +1290,11 @@ private:
                     o["disabled"] = false;
                     o["choice_index"] = 0;
                     opts.append(o);
+                } else if (neow_leave_pending_) {
+                    py::dict o;
+                    o["disabled"] = false;
+                    o["choice_index"] = 0;
+                    opts.append(o);
                 } else {
                     const auto order = get_neow_choice_order();
                     const int n = std::min(2, static_cast<int>(order.size()));
@@ -1265,15 +1308,23 @@ private:
             } else {
                 ss["event_id"] = sts::eventIdStrings[static_cast<int>(gc_.curEvent)];
                 ss["event_name"] = sts::eventGameNames[static_cast<int>(gc_.curEvent)];
-                const int bits = sts::search::GameAction::getValidEventSelectBits(gc_);
-                int choice_index = 0;
-                for (int i = 0; i < 8; ++i) {
-                    if ((bits >> i) & 0x1) {
-                        py::dict o;
-                        o["disabled"] = false;
-                        o["choice_index"] = choice_index;
-                        opts.append(o);
-                        choice_index += 1;
+
+                if (event_leave_pending_) {
+                    py::dict o;
+                    o["disabled"] = false;
+                    o["choice_index"] = 0;
+                    opts.append(o);
+                } else {
+                    const int bits = sts::search::GameAction::getValidEventSelectBits(gc_);
+                    int choice_index = 0;
+                    for (int i = 0; i < 8; ++i) {
+                        if ((bits >> i) & 0x1) {
+                            py::dict o;
+                            o["disabled"] = false;
+                            o["choice_index"] = choice_index;
+                            opts.append(o);
+                            choice_index += 1;
+                        }
                     }
                 }
             }
@@ -1372,6 +1423,7 @@ private:
             for (int i = 0; i < gc_.info.rewardsContainer.goldRewardCount; ++i) {
                 py::dict r;
                 r["reward_type"] = "GOLD";
+                r["gold"] = gc_.info.rewardsContainer.gold[i];
                 rewards.append(r);
             }
 
@@ -1384,6 +1436,12 @@ private:
             for (int i = 0; i < gc_.info.rewardsContainer.relicCount; ++i) {
                 py::dict r;
                 r["reward_type"] = "RELIC";
+                py::dict relic;
+                const auto rid = gc_.info.rewardsContainer.relics[i];
+                relic["id"] = sts::relicIds[static_cast<int>(rid)];
+                relic["name"] = sts::getRelicName(rid);
+                relic["counter"] = -1;
+                r["relic"] = relic;
                 rewards.append(r);
             }
 
