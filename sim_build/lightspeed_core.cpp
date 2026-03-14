@@ -862,7 +862,11 @@ public:
             d["screen_state"] = build_screen_state_dict();
         }
 
-        d["gold"] = gc_.gold;
+        if (gc_.screenState == sts::ScreenState::BATTLE && bc_) {
+            d["gold"] = bc_->player.gold;
+        } else {
+            d["gold"] = gc_.gold;
+        }
         if (gc_.screenState == sts::ScreenState::BATTLE && bc_) {
             d["current_hp"] = bc_->player.curHp;
             d["max_hp"] = bc_->player.maxHp;
