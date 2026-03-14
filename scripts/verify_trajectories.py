@@ -77,7 +77,15 @@ def _is_phantom_event_leave(expected_next_obs: Any, actual_obs: Any) -> bool:
     opt0 = options[0]
     if not isinstance(opt0, dict):
         return False
-    return opt0.get("choice_index") == 0 and opt0.get("disabled") is False
+    if opt0.get("choice_index") != 0 or opt0.get("disabled") is not False:
+        return False
+
+    label = opt0.get("label")
+    text = opt0.get("text")
+    for v in (label, text):
+        if isinstance(v, str) and "leave" in v.lower():
+            return True
+    return False
 
 
 def _is_event_leave_state(obs: Any) -> bool:
@@ -94,7 +102,15 @@ def _is_event_leave_state(obs: Any) -> bool:
     opt0 = options[0]
     if not isinstance(opt0, dict):
         return False
-    return opt0.get("choice_index") == 0 and opt0.get("disabled") is False
+    if opt0.get("choice_index") != 0 or opt0.get("disabled") is not False:
+        return False
+
+    label = opt0.get("label")
+    text = opt0.get("text")
+    for v in (label, text):
+        if isinstance(v, str) and "leave" in v.lower():
+            return True
+    return False
 
 
 def _is_neow_talk_intro(step_idx: int, action_index: int, step: JsonDict, expected_next_obs: Any, obs: Any) -> bool:
