@@ -1,0 +1,4 @@
+[submodule "external/sts_lightspeed"]
+	path = external/sts_lightspeed
+	url = https://github.com/BoxedCoffee/sts_lightspeed.git
+	branch = master

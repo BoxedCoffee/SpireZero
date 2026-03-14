@@ -47,10 +47,20 @@ def _synthesize_available_commands(obs_v1: JsonDict) -> list[str]:
     if screen_type == "COMBAT_REWARD":
         return ["choose", "proceed", *_BASE_COMMANDS]
 
+    if screen_type == "CHEST":
+        cmds: list[str] = ["choose", "proceed"]
+        if has_player_potion:
+            cmds.insert(1, "potion")
+        cmds.extend(_BASE_COMMANDS)
+        return cmds
+
     if screen_type == "GRID":
         confirm_up = screen_state.get("confirm_up")
         if isinstance(confirm_up, bool) and confirm_up:
             return ["confirm", "cancel", *_BASE_COMMANDS]
+        cancel_available = screen_state.get("cancel_available")
+        if isinstance(cancel_available, bool) and cancel_available:
+            return ["choose", "cancel", *_BASE_COMMANDS]
         return ["choose", *_BASE_COMMANDS]
 
     if screen_type == "SHOP_ROOM":
@@ -121,7 +131,16 @@ def _synthesize_available_commands(obs_v1: JsonDict) -> list[str]:
         return cmds
 
     if screen_type == "REST":
-        return ["choose", *_BASE_COMMANDS]
+        rest_options = screen_state.get("rest_options")
+        cmds: list[str] = []
+        if isinstance(rest_options, list) and len(rest_options) == 0:
+            cmds.append("proceed")
+        else:
+            cmds.append("choose")
+        if has_player_potion:
+            cmds.append("potion")
+        cmds.extend(_BASE_COMMANDS)
+        return cmds
 
     return list(_BASE_COMMANDS)
 

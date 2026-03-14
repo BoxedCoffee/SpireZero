@@ -97,7 +97,7 @@ std::string screen_type_from_state(sts::ScreenState s) {
         case sts::ScreenState::REST_ROOM:
             return "REST";
         case sts::ScreenState::TREASURE_ROOM:
-            return "TREASURE_ROOM";
+            return "CHEST";
         case sts::ScreenState::CARD_SELECT:
             return "GRID";
         default:
@@ -182,12 +182,27 @@ sts::CardId card_id_from_string_id(const std::string& s) {
     return sts::CardId::INVALID;
 }
 
-py::dict monster_to_dict(const sts::Monster& m) {
+py::dict monster_to_dict(const sts::Monster& m, const sts::BattleContext& bc) {
     py::dict d;
 
     d["id"] = sts::monsterIdStrings[static_cast<int>(m.id)];
     d["current_hp"] = m.curHp;
     d["max_hp"] = m.maxHp;
+    d["block"] = m.block;
+
+    const int move_id = static_cast<int>(m.moveHistory[0]);
+    const int last_move_id = static_cast<int>(m.moveHistory[1]);
+    d["move_id"] = sts::monsterMoveStrings[move_id];
+    d["last_move_id"] = sts::monsterMoveStrings[last_move_id];
+    d["second_last_move_id"] = sts::monsterMoveStrings[0];
+
+    const auto dmg = m.getMoveBaseDamage(bc);
+    d["move_base_damage"] = dmg.damage;
+    d["move_adjusted_damage"] = m.calculateDamageToPlayer(bc, dmg.damage);
+    d["move_hits"] = dmg.attackCount;
+    d["intent"] = m.isAttacking() ? "ATTACK" : "UNKNOWN";
+    d["name"] = m.getName();
+    d["powers"] = py::list();
 
     d["is_gone"] = m.isDeadOrEscaped();
     d["half_dead"] = m.isHalfDead();
@@ -230,6 +245,10 @@ py::list player_powers_to_list(const sts::Player& p) {
         std::string id;
         if (s == PS::WEAK) {
             id = "Weakened";
+        } else if (s == PS::LOSE_STRENGTH) {
+            id = "Flex";
+        } else if (s == PS::LOSE_DEXTERITY) {
+            id = "DexLoss";
         } else {
             id = playerStatusStrings[i];
         }
@@ -237,6 +256,21 @@ py::list player_powers_to_list(const sts::Player& p) {
     }
 
     std::sort(rows.begin(), rows.end(), [](const PowerRow& a, const PowerRow& b) { return a.id < b.id; });
+
+    auto ensure_before = [&](const char* first, const char* second) {
+        auto it_first = std::find_if(rows.begin(), rows.end(), [&](const PowerRow& r) { return r.id == first; });
+        auto it_second = std::find_if(rows.begin(), rows.end(), [&](const PowerRow& r) { return r.id == second; });
+        if (it_first == rows.end() || it_second == rows.end()) {
+            return;
+        }
+        if (it_first > it_second) {
+            std::rotate(it_second, it_first, it_first + 1);
+        }
+    };
+
+    ensure_before("Dexterity", "DexLoss");
+    ensure_before("Strength", "Flex");
+    ensure_before("Next Turn Block", "Frail");
 
     py::list out;
     for (const auto& r : rows) {
@@ -373,6 +407,12 @@ public:
     void step(int action_index) {
         sync_battle_state();
 
+        if (campfire_proceed_pending_ && gc_.screenState == sts::ScreenState::REST_ROOM) {
+            campfire_proceed_pending_ = false;
+            gc_.screenState = sts::ScreenState::MAP_SCREEN;
+            sync_battle_state();
+        }
+
         auto invalid = [&](int idx) -> void {
             throw std::invalid_argument("action_index=" + std::to_string(idx));
         };
@@ -380,6 +420,20 @@ public:
         if (bc_ && bc_->outcome == sts::Outcome::PLAYER_LOSS) {
             if (action_index == kGenericProceedIndex) {
                 bc_.reset();
+                card_reward_open_ = false;
+                card_reward_group_idx_ = -1;
+                shop_open_ = false;
+                shop_initialized_ = false;
+                gc_ = sts::GameContext(gc_.cc, gc_.seed, gc_.ascension);
+                neow_talk_pending_ = (gc_.curEvent == sts::Event::NEOW);
+                sync_battle_state();
+                return;
+            }
+            invalid(action_index);
+        }
+
+        if (!bc_ && gc_.outcome == sts::GameOutcome::PLAYER_LOSS) {
+            if (action_index == kGenericProceedIndex) {
                 card_reward_open_ = false;
                 card_reward_group_idx_ = -1;
                 shop_open_ = false;
@@ -474,6 +528,23 @@ public:
             return;
         }
 
+        if (gc_.screenState == sts::ScreenState::TREASURE_ROOM) {
+            if (kGenericChooseOffset <= action_index && action_index < (kGenericChooseOffset + kMaxGenericChoices)) {
+                const int choice = action_index - kGenericChooseOffset;
+                if (choice != 0) {
+                    invalid(action_index);
+                }
+                const sts::search::GameAction a(0);
+                if (!a.isValidAction(gc_)) {
+                    invalid(action_index);
+                }
+                a.execute(gc_);
+                sync_battle_state();
+                return;
+            }
+            invalid(action_index);
+        }
+
         if (gc_.screenState == sts::ScreenState::EVENT_SCREEN) {
             if (!(kEventOffset <= action_index && action_index < (kEventOffset + kMaxEventOptions))) {
                 invalid(action_index);
@@ -527,7 +598,11 @@ public:
             if (!a.isValidAction(gc_)) {
                 invalid(action_index);
             }
+            grid_from_rest_ = false;
             a.execute(gc_);
+            if (gc_.screenState == sts::ScreenState::CARD_SELECT) {
+                grid_from_rest_ = true;
+            }
             sync_battle_state();
             return;
         }
@@ -573,13 +648,43 @@ public:
         }
 
         if (gc_.screenState == sts::ScreenState::CARD_SELECT) {
+            if (grid_confirm_up_) {
+                if (action_index == kGridConfirmIndex) {
+                    if (grid_selected_idx_ < 0) {
+                        invalid(action_index);
+                    }
+                    const sts::search::GameAction a(grid_selected_idx_);
+                    if (!a.isValidAction(gc_)) {
+                        invalid(action_index);
+                    }
+                    grid_confirm_up_ = false;
+                    grid_selected_idx_ = -1;
+                    a.execute(gc_);
+                    if (grid_from_rest_) {
+                        campfire_proceed_pending_ = true;
+                        gc_.screenState = sts::ScreenState::REST_ROOM;
+                    }
+                    grid_from_rest_ = false;
+                    sync_battle_state();
+                    return;
+                }
+                if (action_index == kGenericCancelIndex) {
+                    grid_confirm_up_ = false;
+                    grid_selected_idx_ = -1;
+                    sync_battle_state();
+                    return;
+                }
+                invalid(action_index);
+            }
+
             if (kGridSelectOffset <= action_index && action_index < (kGridSelectOffset + kMaxGridCards)) {
                 const int idx = action_index - kGridSelectOffset;
                 const sts::search::GameAction a(idx);
                 if (!a.isValidAction(gc_)) {
                     invalid(action_index);
                 }
-                a.execute(gc_);
+                grid_confirm_up_ = true;
+                grid_selected_idx_ = idx;
                 sync_battle_state();
                 return;
             }
@@ -665,6 +770,9 @@ public:
         if (bc_ && bc_->outcome == sts::Outcome::PLAYER_LOSS) {
             d["screen_type"] = "GAME_OVER";
             d["screen_state"] = py::dict();
+        } else if (gc_.outcome == sts::GameOutcome::PLAYER_LOSS) {
+            d["screen_type"] = "GAME_OVER";
+            d["screen_state"] = py::dict();
         } else if (gc_.screenState == sts::ScreenState::SHOP_ROOM && !shop_open_) {
             d["screen_type"] = "SHOP_ROOM";
             d["screen_state"] = py::dict();
@@ -680,6 +788,13 @@ public:
         }
 
         d["gold"] = gc_.gold;
+        if (gc_.screenState == sts::ScreenState::BATTLE && bc_) {
+            d["current_hp"] = bc_->player.curHp;
+            d["max_hp"] = bc_->player.maxHp;
+        } else {
+            d["current_hp"] = gc_.curHp;
+            d["max_hp"] = gc_.maxHp;
+        }
         d["relics"] = relics_to_list(gc_.relics);
         if (gc_.screenState == sts::ScreenState::BATTLE && bc_) {
             d["potions"] = potions_to_list(*bc_);
@@ -705,6 +820,12 @@ public:
             if (gc_.info.rewardsContainer.sapphireKey || gc_.info.rewardsContainer.emeraldKey) {
                 choice_list.append("key");
             }
+            d["choice_list"] = choice_list;
+        }
+
+        if (gc_.screenState == sts::ScreenState::TREASURE_ROOM) {
+            py::list choice_list;
+            choice_list.append("open");
             d["choice_list"] = choice_list;
         }
 
@@ -746,6 +867,10 @@ private:
     int shop_card_rng_offset_ = 0;
     int shop_card_rng_advance_ = 0;
     bool neow_talk_pending_ = false;
+    bool grid_confirm_up_ = false;
+    int grid_selected_idx_ = -1;
+    bool grid_from_rest_ = false;
+    bool campfire_proceed_pending_ = false;
 
     void sync_battle_state() {
         if (bc_ && bc_->outcome == sts::Outcome::PLAYER_LOSS) {
@@ -783,6 +908,11 @@ private:
             }
         } else {
             bc_.reset();
+        }
+
+        if (gc_.screenState != sts::ScreenState::CARD_SELECT) {
+            grid_confirm_up_ = false;
+            grid_selected_idx_ = -1;
         }
     }
 
@@ -974,7 +1104,7 @@ private:
 
         py::list monsters;
         for (int i = 0; i < bc.monsters.monsterCount; ++i) {
-            monsters.append(monster_to_dict(bc.monsters.arr[i]));
+            monsters.append(monster_to_dict(bc.monsters.arr[i], bc));
         }
         combat["monsters"] = monsters;
 
@@ -1050,6 +1180,8 @@ private:
                     }
                 }
             } else {
+                ss["event_id"] = sts::eventIdStrings[static_cast<int>(gc_.curEvent)];
+                ss["event_name"] = sts::eventGameNames[static_cast<int>(gc_.curEvent)];
                 const int bits = sts::search::GameAction::getValidEventSelectBits(gc_);
                 int choice_index = 0;
                 for (int i = 0; i < 8; ++i) {
@@ -1108,6 +1240,10 @@ private:
             ss["purge_cost"] = gc_.info.shop.removeCost;
 
         } else if (gc_.screenState == sts::ScreenState::REST_ROOM) {
+            if (campfire_proceed_pending_) {
+                ss["rest_options"] = py::list();
+                return ss;
+            }
             py::list opts;
 
             const int rest = 0;
@@ -1198,7 +1334,8 @@ private:
             ss["selected_cards"] = py::list();
             ss["num_cards"] = gc_.info.toSelectCount;
             ss["any_number"] = false;
-            ss["confirm_up"] = false;
+            ss["confirm_up"] = grid_confirm_up_;
+            ss["cancel_available"] = (gc_.curEvent == sts::Event::INVALID);
 
             // TODO: Properly map CARD_SELECT semantics (including multi-select + confirm) to obs_v1.
 
