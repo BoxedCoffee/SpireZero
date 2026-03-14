@@ -206,11 +206,21 @@ def main() -> int:
         sys.stderr.write("Set STS_SIM_FACTORY=your.module:make_sim\n")
         return 2
 
-    if len(sys.argv) < 2:
-        sys.stderr.write("Usage: python scripts/verify_trajectories.py trajectories/trajectories_*.json.gz\n")
+    run_only: int | None = None
+    args = sys.argv[1:]
+    if "--run" in args:
+        i = args.index("--run")
+        if i + 1 >= len(args):
+            sys.stderr.write("Usage: python scripts/verify_trajectories.py <traj.json.gz> [--run N]\n")
+            return 2
+        run_only = int(args[i + 1])
+        args = args[:i] + args[i + 2 :]
+
+    if len(args) < 1:
+        sys.stderr.write("Usage: python scripts/verify_trajectories.py <traj.json.gz> [--run N]\n")
         return 2
 
-    traj_path = Path(sys.argv[1])
+    traj_path = Path(args[0])
     if not traj_path.exists():
         sys.stderr.write(f"Missing trajectory file: {traj_path}\n")
         return 2
@@ -219,6 +229,8 @@ def main() -> int:
 
     with gzip.open(traj_path, "rt", encoding="utf-8") as f:
         for run_idx, line in enumerate(f):
+            if run_only is not None and run_idx != run_only:
+                continue
             line = line.strip()
             if not line:
                 continue
