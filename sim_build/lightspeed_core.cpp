@@ -249,6 +249,8 @@ py::list player_powers_to_list(const sts::Player& p) {
             id = "Flex";
         } else if (s == PS::LOSE_DEXTERITY) {
             id = "DexLoss";
+        } else if (s == PS::DUPLICATION) {
+            id = "DuplicationPower";
         } else {
             id = playerStatusStrings[i];
         }
