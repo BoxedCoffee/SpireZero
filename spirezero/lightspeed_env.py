@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import faulthandler
+import os
 from dataclasses import dataclass
 from typing import Any
 
@@ -161,7 +162,13 @@ class LightspeedSimEnv(SimEnv):
         try:
             import lightspeed_core  # type: ignore
 
-            self._sim = lightspeed_core.Simulator(int(seed), str(character_class), int(ascension))
+            auto_resolve_neow = os.environ.get("STS_AUTO_RESOLVE_NEOW", "1").strip().lower() not in {"0", "false", "no"}
+            self._sim = lightspeed_core.Simulator(
+                int(seed),
+                str(character_class),
+                int(ascension),
+                auto_resolve_neow=auto_resolve_neow,
+            )
             raw = self._sim.get_state_dict()
             return self._to_obs_v1(raw)
         except Exception as e:

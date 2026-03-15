@@ -385,7 +385,8 @@ public:
         int card_seed_count,
         int merchant_seed_count,
         int shop_card_rng_offset,
-        int shop_card_rng_advance
+        int shop_card_rng_advance,
+        bool auto_resolve_neow
     ) : gc_(parse_character_class(char_class), static_cast<std::uint64_t>(seed), ascension),
         shop_card_rng_offset_(shop_card_rng_offset) {
         shop_card_rng_advance_ = shop_card_rng_advance;
@@ -397,13 +398,18 @@ public:
         }
 
         if (gc_.curEvent == sts::Event::NEOW) {
-            gc_.info.neowRewards[0].r = sts::Neow::Bonus::THREE_ENEMY_KILL;
-            gc_.info.neowRewards[0].d = sts::Neow::Drawback::NONE;
-            gc_.info.neowRewards[1].r = sts::Neow::Bonus::TEN_PERCENT_HP_BONUS;
-            gc_.info.neowRewards[1].d = sts::Neow::Drawback::NONE;
             neow_talk_pending_ = true;
         }
-        sync_battle_state();
+
+        if (auto_resolve_neow && gc_.curEvent == sts::Event::NEOW) {
+            step(kEventOffset);
+            step(kEventOffset);
+            if (neow_leave_pending_) {
+                step(kEventOffset);
+            }
+        } else {
+            sync_battle_state();
+        }
     }
 
     void step(int action_index) {
@@ -554,6 +560,20 @@ public:
             const auto next_nodes = get_next_map_nodes();
             if (choose_idx < 0 || choose_idx >= static_cast<int>(next_nodes.size())) {
                 invalid(action_index);
+            }
+
+            if (gc_.map) {
+                const int x = next_nodes[choose_idx];
+                const int y = gc_.curMapNodeY + 1;
+                const auto room = gc_.map->getNode(x, y).room;
+                if (room == sts::Room::SHOP) {
+                    if (shop_card_rng_offset_ > 0) {
+                        gc_.cardRng = sts::Random(gc_.seed, shop_card_rng_offset_);
+                    }
+                    for (int i = 0; i < shop_card_rng_advance_; ++i) {
+                        gc_.cardRng.random(999);
+                    }
+                }
             }
 
             const sts::search::GameAction a(next_nodes[choose_idx]);
@@ -884,11 +904,17 @@ public:
         }
         d["keys"] = keys_to_dict(gc_);
 
+        d["card_blizz_randomizer"] = gc_.cardRarityFactor;
+
         d["seed_count_treasure"] = gc_.treasureRng.counter;
         d["seed_count_relic"] = gc_.relicRng.counter;
         d["seed_count_potion"] = gc_.potionRng.counter;
         d["seed_count_event"] = gc_.eventRng.counter;
         d["seed_count_card"] = gc_.cardRng.counter;
+        d["seed_count_merchant"] = gc_.merchantRng.counter;
+        d["seed_count_card_random"] = gc_.cardRandomRng.counter;
+        d["seed_count_monster"] = gc_.monsterRng.counter;
+        d["seed_count_monster_hp"] = gc_.monsterHpRng.counter;
 
         if (gc_.screenState == sts::ScreenState::REWARDS) {
             py::list choice_list;
@@ -942,6 +968,10 @@ public:
             reward.push_back(sts::Card(cid));
         }
         gc_.info.rewardsContainer.cardRewards[card_reward_group_idx_] = reward;
+    }
+
+    void set_card_blizz_randomizer(int value) {
+        gc_.cardRarityFactor = value;
     }
 
 private:
@@ -1634,16 +1664,18 @@ private:
 PYBIND11_MODULE(lightspeed_core, m) {
     py::class_<Simulator>(m, "Simulator")
         .def(
-            py::init<std::int64_t, std::string, int, int, int, int, int>(),
+            py::init<std::int64_t, std::string, int, int, int, int, int, bool>(),
             py::arg("seed"),
             py::arg("char_class"),
             py::arg("ascension"),
             py::arg("card_seed_count") = 0,
             py::arg("merchant_seed_count") = 0,
             py::arg("shop_card_rng_offset") = 0,
-            py::arg("shop_card_rng_advance") = 0
+            py::arg("shop_card_rng_advance") = 0,
+            py::arg("auto_resolve_neow") = true
         )
         .def("step", &Simulator::step, py::arg("action_index"))
         .def("get_state_dict", &Simulator::get_state_dict)
-        .def("override_card_reward", &Simulator::override_card_reward, py::arg("card_ids"));
+        .def("override_card_reward", &Simulator::override_card_reward, py::arg("card_ids"))
+        .def("set_card_blizz_randomizer", &Simulator::set_card_blizz_randomizer, py::arg("value"));
 }
