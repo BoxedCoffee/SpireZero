@@ -243,20 +243,24 @@ class CommModController:
                         else "IRONCLAD"
                     ).upper()
                     ascension = 0
-                    seed = "8200308523772694147"
+                    seed_str = self._seed_long_to_str(8200308523772694147)
                     try:
                         import os
 
                         player_class = os.environ.get("STS_CLASS", player_class).upper()
                         ascension = int(os.environ.get("STS_ASCENSION", "0"))
-                        env_seed = os.environ.get("STS_SEED")
-                        if env_seed is not None and env_seed.strip():
-                            seed = env_seed.strip()
+                        env_seed_str = os.environ.get("STS_SEED")
+                        if env_seed_str is not None and env_seed_str.strip():
+                            seed_str = env_seed_str.strip()
+                        env_seed_long = os.environ.get("STS_SEED_LONG")
+                        if env_seed_long is not None and env_seed_long.strip():
+                            seed_str = self._seed_long_to_str(int(env_seed_long.strip()))
                     except Exception:
-                        seed = seed
+                        seed_str = seed_str
 
                     cmd = f"START {player_class} {ascension}"
-                    cmd += f" {seed}"
+                    cmd += f" {seed_str}"
+                    self._log({"t": time.time(), "kind": "start", "command": cmd})
                     self.send_command(cmd)
                 else:
                     self.send_command("STATE")
@@ -340,6 +344,19 @@ class CommModController:
                 return int(idx)
 
         return int(np.random.choice(np.flatnonzero(mask)))
+
+    def _seed_long_to_str(self, seed: int) -> str:
+        chars = "0123456789ABCDEFGHIJKLMNPQRSTUVWXYZ"
+        base = len(chars)
+        u = seed & ((1 << 64) - 1)
+        out = ""
+        while True:
+            rem = u % base
+            u //= base
+            out += chars[rem]
+            if u == 0:
+                break
+        return out[::-1]
 
     def send_command(self, command: str) -> None:
         self._stdout.write(command.strip() + "\n")
