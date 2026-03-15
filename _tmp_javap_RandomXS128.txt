@@ -1,0 +1,244 @@
+Compiled from "RandomXS128.java"
+public class com.badlogic.gdx.math.RandomXS128 extends java.util.Random {
+  public com.badlogic.gdx.math.RandomXS128();
+    Code:
+       0: aload_0
+       1: invokespecial #1                  // Method java/util/Random."<init>":()V
+       4: aload_0
+       5: new           #2                  // class java/util/Random
+       8: dup
+       9: invokespecial #1                  // Method java/util/Random."<init>":()V
+      12: invokevirtual #3                  // Method java/util/Random.nextLong:()J
+      15: invokevirtual #4                  // Method setSeed:(J)V
+      18: return
+
+  public com.badlogic.gdx.math.RandomXS128(long);
+    Code:
+       0: aload_0
+       1: invokespecial #1                  // Method java/util/Random."<init>":()V
+       4: aload_0
+       5: lload_1
+       6: invokevirtual #4                  // Method setSeed:(J)V
+       9: return
+
+  public com.badlogic.gdx.math.RandomXS128(long, long);
+    Code:
+       0: aload_0
+       1: invokespecial #1                  // Method java/util/Random."<init>":()V
+       4: aload_0
+       5: lload_1
+       6: lload_3
+       7: invokevirtual #5                  // Method setState:(JJ)V
+      10: return
+
+  public long nextLong();
+    Code:
+       0: aload_0
+       1: getfield      #6                  // Field seed0:J
+       4: lstore_1
+       5: aload_0
+       6: getfield      #7                  // Field seed1:J
+       9: lstore_3
+      10: aload_0
+      11: lload_3
+      12: putfield      #6                  // Field seed0:J
+      15: lload_1
+      16: lload_1
+      17: bipush        23
+      19: lshl
+      20: lxor
+      21: lstore_1
+      22: aload_0
+      23: lload_1
+      24: lload_3
+      25: lxor
+      26: lload_1
+      27: bipush        17
+      29: lushr
+      30: lxor
+      31: lload_3
+      32: bipush        26
+      34: lushr
+      35: lxor
+      36: dup2_x1
+      37: putfield      #7                  // Field seed1:J
+      40: lload_3
+      41: ladd
+      42: lreturn
+
+  protected final int next(int);
+    Code:
+       0: aload_0
+       1: invokevirtual #8                  // Method nextLong:()J
+       4: lconst_1
+       5: iload_1
+       6: lshl
+       7: lconst_1
+       8: lsub
+       9: land
+      10: l2i
+      11: ireturn
+
+  public int nextInt();
+    Code:
+       0: aload_0
+       1: invokevirtual #8                  // Method nextLong:()J
+       4: l2i
+       5: ireturn
+
+  public int nextInt(int);
+    Code:
+       0: aload_0
+       1: iload_1
+       2: i2l
+       3: invokevirtual #9                  // Method nextLong:(J)J
+       6: l2i
+       7: ireturn
+
+  public long nextLong(long);
+    Code:
+       0: lload_1
+       1: lconst_0
+       2: lcmp
+       3: ifgt          16
+       6: new           #10                 // class java/lang/IllegalArgumentException
+       9: dup
+      10: ldc           #11                 // String n must be positive
+      12: invokespecial #12                 // Method java/lang/IllegalArgumentException."<init>":(Ljava/lang/String;)V
+      15: athrow
+      16: aload_0
+      17: invokevirtual #8                  // Method nextLong:()J
+      20: iconst_1
+      21: lushr
+      22: lstore_3
+      23: lload_3
+      24: lload_1
+      25: lrem
+      26: lstore        5
+      28: lload_3
+      29: lload         5
+      31: lsub
+      32: lload_1
+      33: lconst_1
+      34: lsub
+      35: ladd
+      36: lconst_0
+      37: lcmp
+      38: iflt          44
+      41: lload         5
+      43: lreturn
+      44: goto          16
+
+  public double nextDouble();
+    Code:
+       0: aload_0
+       1: invokevirtual #8                  // Method nextLong:()J
+       4: bipush        11
+       6: lushr
+       7: l2d
+       8: ldc2_w        #14                 // double 1.1102230246251565E-16d
+      11: dmul
+      12: dreturn
+
+  public float nextFloat();
+    Code:
+       0: aload_0
+       1: invokevirtual #8                  // Method nextLong:()J
+       4: bipush        40
+       6: lushr
+       7: l2d
+       8: ldc2_w        #16                 // double 5.9604644775390625E-8d
+      11: dmul
+      12: d2f
+      13: freturn
+
+  public boolean nextBoolean();
+    Code:
+       0: aload_0
+       1: invokevirtual #8                  // Method nextLong:()J
+       4: lconst_1
+       5: land
+       6: lconst_0
+       7: lcmp
+       8: ifeq          15
+      11: iconst_1
+      12: goto          16
+      15: iconst_0
+      16: ireturn
+
+  public void nextBytes(byte[]);
+    Code:
+       0: iconst_0
+       1: istore_2
+       2: aload_1
+       3: arraylength
+       4: istore_3
+       5: iload_3
+       6: ifeq          58
+       9: iload_3
+      10: bipush        8
+      12: if_icmpge     19
+      15: iload_3
+      16: goto          21
+      19: bipush        8
+      21: istore_2
+      22: aload_0
+      23: invokevirtual #8                  // Method nextLong:()J
+      26: lstore        4
+      28: iload_2
+      29: iinc          2, -1
+      32: ifeq          55
+      35: aload_1
+      36: iinc          3, -1
+      39: iload_3
+      40: lload         4
+      42: l2i
+      43: i2b
+      44: bastore
+      45: lload         4
+      47: bipush        8
+      49: lshr
+      50: lstore        4
+      52: goto          28
+      55: goto          5
+      58: return
+
+  public void setSeed(long);
+    Code:
+       0: lload_1
+       1: lconst_0
+       2: lcmp
+       3: ifne          12
+       6: ldc2_w        #19                 // long -9223372036854775808l
+       9: goto          13
+      12: lload_1
+      13: invokestatic  #21                 // Method murmurHash3:(J)J
+      16: lstore_3
+      17: aload_0
+      18: lload_3
+      19: lload_3
+      20: invokestatic  #21                 // Method murmurHash3:(J)J
+      23: invokevirtual #5                  // Method setState:(JJ)V
+      26: return
+
+  public void setState(long, long);
+    Code:
+       0: aload_0
+       1: lload_1
+       2: putfield      #6                  // Field seed0:J
+       5: aload_0
+       6: lload_3
+       7: putfield      #7                  // Field seed1:J
+      10: return
+
+  public long getState(int);
+    Code:
+       0: iload_1
+       1: ifne          11
+       4: aload_0
+       5: getfield      #6                  // Field seed0:J
+       8: goto          15
+      11: aload_0
+      12: getfield      #7                  // Field seed1:J
+      15: lreturn
+}

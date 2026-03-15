@@ -1,0 +1,2343 @@
+Compiled from "GameStateConverter.java"
+public class communicationmod.GameStateConverter {
+  public communicationmod.GameStateConverter();
+    Code:
+       0: aload_0
+       1: invokespecial #1                  // Method java/lang/Object."<init>":()V
+       4: return
+
+  public static java.lang.String getCommunicationState();
+    Code:
+       0: new           #2                  // class java/util/HashMap
+       3: dup
+       4: invokespecial #3                  // Method java/util/HashMap."<init>":()V
+       7: astore_0
+       8: aload_0
+       9: ldc           #4                  // String available_commands
+      11: invokestatic  #5                  // Method communicationmod/CommandExecutor.getAvailableCommands:()Ljava/util/ArrayList;
+      14: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      17: pop
+      18: aload_0
+      19: ldc           #7                  // String ready_for_command
+      21: invokestatic  #8                  // Method communicationmod/GameStateListener.isWaitingForCommand:()Z
+      24: invokestatic  #9                  // Method java/lang/Boolean.valueOf:(Z)Ljava/lang/Boolean;
+      27: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      30: pop
+      31: invokestatic  #10                 // Method communicationmod/CommandExecutor.isInDungeon:()Z
+      34: istore_1
+      35: aload_0
+      36: ldc           #11                 // String in_game
+      38: iload_1
+      39: invokestatic  #9                  // Method java/lang/Boolean.valueOf:(Z)Ljava/lang/Boolean;
+      42: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      45: pop
+      46: iload_1
+      47: ifeq          60
+      50: aload_0
+      51: ldc           #12                 // String game_state
+      53: invokestatic  #13                 // Method getGameState:()Ljava/util/HashMap;
+      56: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      59: pop
+      60: new           #14                 // class com/google/gson/Gson
+      63: dup
+      64: invokespecial #15                 // Method com/google/gson/Gson."<init>":()V
+      67: astore_2
+      68: aload_2
+      69: aload_0
+      70: invokevirtual #16                 // Method com/google/gson/Gson.toJson:(Ljava/lang/Object;)Ljava/lang/String;
+      73: areturn
+
+  private static java.util.HashMap<java.lang.String, java.lang.Object> getGameState();
+    Code:
+       0: new           #2                  // class java/util/HashMap
+       3: dup
+       4: invokespecial #3                  // Method java/util/HashMap."<init>":()V
+       7: astore_0
+       8: aload_0
+       9: ldc           #17                 // String screen_name
+      11: getstatic     #18                 // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.screen:Lcom/megacrit/cardcrawl/dungeons/AbstractDungeon$CurrentScreen;
+      14: invokevirtual #19                 // Method com/megacrit/cardcrawl/dungeons/AbstractDungeon$CurrentScreen.name:()Ljava/lang/String;
+      17: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      20: pop
+      21: aload_0
+      22: ldc           #20                 // String is_screen_up
+      24: getstatic     #21                 // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.isScreenUp:Z
+      27: invokestatic  #9                  // Method java/lang/Boolean.valueOf:(Z)Ljava/lang/Boolean;
+      30: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      33: pop
+      34: aload_0
+      35: ldc           #22                 // String screen_type
+      37: invokestatic  #23                 // Method communicationmod/ChoiceScreenUtils.getCurrentChoiceType:()Lcommunicationmod/ChoiceScreenUtils$ChoiceType;
+      40: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      43: pop
+      44: aload_0
+      45: ldc           #24                 // String room_phase
+      47: invokestatic  #25                 // Method com/megacrit/cardcrawl/dungeons/AbstractDungeon.getCurrRoom:()Lcom/megacrit/cardcrawl/rooms/AbstractRoom;
+      50: getfield      #26                 // Field com/megacrit/cardcrawl/rooms/AbstractRoom.phase:Lcom/megacrit/cardcrawl/rooms/AbstractRoom$RoomPhase;
+      53: invokevirtual #27                 // Method com/megacrit/cardcrawl/rooms/AbstractRoom$RoomPhase.toString:()Ljava/lang/String;
+      56: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      59: pop
+      60: aload_0
+      61: ldc           #28                 // String action_phase
+      63: getstatic     #29                 // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.actionManager:Lcom/megacrit/cardcrawl/actions/GameActionManager;
+      66: getfield      #30                 // Field com/megacrit/cardcrawl/actions/GameActionManager.phase:Lcom/megacrit/cardcrawl/actions/GameActionManager$Phase;
+      69: invokevirtual #31                 // Method com/megacrit/cardcrawl/actions/GameActionManager$Phase.toString:()Ljava/lang/String;
+      72: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      75: pop
+      76: getstatic     #29                 // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.actionManager:Lcom/megacrit/cardcrawl/actions/GameActionManager;
+      79: getfield      #32                 // Field com/megacrit/cardcrawl/actions/GameActionManager.currentAction:Lcom/megacrit/cardcrawl/actions/AbstractGameAction;
+      82: ifnull        104
+      85: aload_0
+      86: ldc           #33                 // String current_action
+      88: getstatic     #29                 // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.actionManager:Lcom/megacrit/cardcrawl/actions/GameActionManager;
+      91: getfield      #32                 // Field com/megacrit/cardcrawl/actions/GameActionManager.currentAction:Lcom/megacrit/cardcrawl/actions/AbstractGameAction;
+      94: invokevirtual #34                 // Method java/lang/Object.getClass:()Ljava/lang/Class;
+      97: invokevirtual #35                 // Method java/lang/Class.getSimpleName:()Ljava/lang/String;
+     100: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     103: pop
+     104: aload_0
+     105: ldc           #36                 // String room_type
+     107: invokestatic  #25                 // Method com/megacrit/cardcrawl/dungeons/AbstractDungeon.getCurrRoom:()Lcom/megacrit/cardcrawl/rooms/AbstractRoom;
+     110: invokevirtual #34                 // Method java/lang/Object.getClass:()Ljava/lang/Class;
+     113: invokevirtual #35                 // Method java/lang/Class.getSimpleName:()Ljava/lang/String;
+     116: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     119: pop
+     120: aload_0
+     121: ldc           #37                 // String current_hp
+     123: getstatic     #38                 // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.player:Lcom/megacrit/cardcrawl/characters/AbstractPlayer;
+     126: getfield      #39                 // Field com/megacrit/cardcrawl/characters/AbstractPlayer.currentHealth:I
+     129: invokestatic  #40                 // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;
+     132: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     135: pop
+     136: aload_0
+     137: ldc           #41                 // String max_hp
+     139: getstatic     #38                 // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.player:Lcom/megacrit/cardcrawl/characters/AbstractPlayer;
+     142: getfield      #42                 // Field com/megacrit/cardcrawl/characters/AbstractPlayer.maxHealth:I
+     145: invokestatic  #40                 // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;
+     148: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     151: pop
+     152: aload_0
+     153: ldc           #43                 // String floor
+     155: getstatic     #44                 // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.floorNum:I
+     158: invokestatic  #40                 // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;
+     161: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     164: pop
+     165: aload_0
+     166: ldc           #45                 // String act
+     168: getstatic     #46                 // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.actNum:I
+     171: invokestatic  #40                 // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;
+     174: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     177: pop
+     178: aload_0
+     179: ldc           #47                 // String act_boss
+     181: getstatic     #48                 // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.bossKey:Ljava/lang/String;
+     184: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     187: pop
+     188: aload_0
+     189: ldc           #49                 // String gold
+     191: getstatic     #38                 // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.player:Lcom/megacrit/cardcrawl/characters/AbstractPlayer;
+     194: getfield      #50                 // Field com/megacrit/cardcrawl/characters/AbstractPlayer.gold:I
+     197: invokestatic  #40                 // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;
+     200: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     203: pop
+     204: aload_0
+     205: ldc           #51                 // String seed
+     207: getstatic     #52                 // Field com/megacrit/cardcrawl/core/Settings.seed:Ljava/lang/Long;
+     210: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     213: pop
+     214: aload_0
+     215: ldc           #53                 // String class
+     217: getstatic     #38                 // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.player:Lcom/megacrit/cardcrawl/characters/AbstractPlayer;
+     220: getfield      #54                 // Field com/megacrit/cardcrawl/characters/AbstractPlayer.chosenClass:Lcom/megacrit/cardcrawl/characters/AbstractPlayer$PlayerClass;
+     223: invokevirtual #55                 // Method com/megacrit/cardcrawl/characters/AbstractPlayer$PlayerClass.name:()Ljava/lang/String;
+     226: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     229: pop
+     230: aload_0
+     231: ldc           #56                 // String ascension_level
+     233: getstatic     #57                 // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.ascensionLevel:I
+     236: invokestatic  #40                 // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;
+     239: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     242: pop
+     243: new           #58                 // class java/util/ArrayList
+     246: dup
+     247: invokespecial #59                 // Method java/util/ArrayList."<init>":()V
+     250: astore_1
+     251: getstatic     #38                 // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.player:Lcom/megacrit/cardcrawl/characters/AbstractPlayer;
+     254: getfield      #60                 // Field com/megacrit/cardcrawl/characters/AbstractPlayer.relics:Ljava/util/ArrayList;
+     257: invokevirtual #61                 // Method java/util/ArrayList.iterator:()Ljava/util/Iterator;
+     260: astore_2
+     261: aload_2
+     262: invokeinterface #62,  1           // InterfaceMethod java/util/Iterator.hasNext:()Z
+     267: ifeq          292
+     270: aload_2
+     271: invokeinterface #63,  1           // InterfaceMethod java/util/Iterator.next:()Ljava/lang/Object;
+     276: checkcast     #64                 // class com/megacrit/cardcrawl/relics/AbstractRelic
+     279: astore_3
+     280: aload_1
+     281: aload_3
+     282: invokestatic  #65                 // Method convertRelicToJson:(Lcom/megacrit/cardcrawl/relics/AbstractRelic;)Ljava/util/HashMap;
+     285: invokevirtual #66                 // Method java/util/ArrayList.add:(Ljava/lang/Object;)Z
+     288: pop
+     289: goto          261
+     292: aload_0
+     293: ldc           #67                 // String relics
+     295: aload_1
+     296: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     299: pop
+     300: new           #58                 // class java/util/ArrayList
+     303: dup
+     304: invokespecial #59                 // Method java/util/ArrayList."<init>":()V
+     307: astore_2
+     308: getstatic     #38                 // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.player:Lcom/megacrit/cardcrawl/characters/AbstractPlayer;
+     311: getfield      #68                 // Field com/megacrit/cardcrawl/characters/AbstractPlayer.masterDeck:Lcom/megacrit/cardcrawl/cards/CardGroup;
+     314: getfield      #69                 // Field com/megacrit/cardcrawl/cards/CardGroup.group:Ljava/util/ArrayList;
+     317: invokevirtual #61                 // Method java/util/ArrayList.iterator:()Ljava/util/Iterator;
+     320: astore_3
+     321: aload_3
+     322: invokeinterface #62,  1           // InterfaceMethod java/util/Iterator.hasNext:()Z
+     327: ifeq          354
+     330: aload_3
+     331: invokeinterface #63,  1           // InterfaceMethod java/util/Iterator.next:()Ljava/lang/Object;
+     336: checkcast     #70                 // class com/megacrit/cardcrawl/cards/AbstractCard
+     339: astore        4
+     341: aload_2
+     342: aload         4
+     344: invokestatic  #71                 // Method convertCardToJson:(Lcom/megacrit/cardcrawl/cards/AbstractCard;)Ljava/util/HashMap;
+     347: invokevirtual #66                 // Method java/util/ArrayList.add:(Ljava/lang/Object;)Z
+     350: pop
+     351: goto          321
+     354: aload_0
+     355: ldc           #72                 // String deck
+     357: aload_2
+     358: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     361: pop
+     362: new           #58                 // class java/util/ArrayList
+     365: dup
+     366: invokespecial #59                 // Method java/util/ArrayList."<init>":()V
+     369: astore_3
+     370: getstatic     #38                 // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.player:Lcom/megacrit/cardcrawl/characters/AbstractPlayer;
+     373: getfield      #73                 // Field com/megacrit/cardcrawl/characters/AbstractPlayer.potions:Ljava/util/ArrayList;
+     376: invokevirtual #61                 // Method java/util/ArrayList.iterator:()Ljava/util/Iterator;
+     379: astore        4
+     381: aload         4
+     383: invokeinterface #62,  1           // InterfaceMethod java/util/Iterator.hasNext:()Z
+     388: ifeq          416
+     391: aload         4
+     393: invokeinterface #63,  1           // InterfaceMethod java/util/Iterator.next:()Ljava/lang/Object;
+     398: checkcast     #74                 // class com/megacrit/cardcrawl/potions/AbstractPotion
+     401: astore        5
+     403: aload_3
+     404: aload         5
+     406: invokestatic  #75                 // Method convertPotionToJson:(Lcom/megacrit/cardcrawl/potions/AbstractPotion;)Ljava/util/HashMap;
+     409: invokevirtual #66                 // Method java/util/ArrayList.add:(Ljava/lang/Object;)Z
+     412: pop
+     413: goto          381
+     416: aload_0
+     417: ldc           #76                 // String potions
+     419: aload_3
+     420: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     423: pop
+     424: aload_0
+     425: ldc           #77                 // String map
+     427: invokestatic  #78                 // Method convertMapToJson:()Ljava/util/ArrayList;
+     430: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     433: pop
+     434: invokestatic  #79                 // Method communicationmod/CommandExecutor.isChooseCommandAvailable:()Z
+     437: ifeq          450
+     440: aload_0
+     441: ldc           #80                 // String choice_list
+     443: invokestatic  #81                 // Method communicationmod/ChoiceScreenUtils.getCurrentChoiceList:()Ljava/util/ArrayList;
+     446: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     449: pop
+     450: invokestatic  #25                 // Method com/megacrit/cardcrawl/dungeons/AbstractDungeon.getCurrRoom:()Lcom/megacrit/cardcrawl/rooms/AbstractRoom;
+     453: getfield      #26                 // Field com/megacrit/cardcrawl/rooms/AbstractRoom.phase:Lcom/megacrit/cardcrawl/rooms/AbstractRoom$RoomPhase;
+     456: getstatic     #82                 // Field com/megacrit/cardcrawl/rooms/AbstractRoom$RoomPhase.COMBAT:Lcom/megacrit/cardcrawl/rooms/AbstractRoom$RoomPhase;
+     459: invokevirtual #83                 // Method com/megacrit/cardcrawl/rooms/AbstractRoom$RoomPhase.equals:(Ljava/lang/Object;)Z
+     462: ifeq          475
+     465: aload_0
+     466: ldc           #84                 // String combat_state
+     468: invokestatic  #85                 // Method getCombatState:()Ljava/util/HashMap;
+     471: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     474: pop
+     475: aload_0
+     476: ldc           #86                 // String screen_state
+     478: invokestatic  #87                 // Method getScreenState:()Ljava/util/HashMap;
+     481: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     484: pop
+     485: new           #2                  // class java/util/HashMap
+     488: dup
+     489: invokespecial #3                  // Method java/util/HashMap."<init>":()V
+     492: astore        4
+     494: aload         4
+     496: ldc           #88                 // String ruby
+     498: getstatic     #89                 // Field com/megacrit/cardcrawl/core/Settings.hasRubyKey:Z
+     501: invokestatic  #9                  // Method java/lang/Boolean.valueOf:(Z)Ljava/lang/Boolean;
+     504: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     507: pop
+     508: aload         4
+     510: ldc           #90                 // String emerald
+     512: getstatic     #91                 // Field com/megacrit/cardcrawl/core/Settings.hasEmeraldKey:Z
+     515: invokestatic  #9                  // Method java/lang/Boolean.valueOf:(Z)Ljava/lang/Boolean;
+     518: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     521: pop
+     522: aload         4
+     524: ldc           #92                 // String sapphire
+     526: getstatic     #93                 // Field com/megacrit/cardcrawl/core/Settings.hasSapphireKey:Z
+     529: invokestatic  #9                  // Method java/lang/Boolean.valueOf:(Z)Ljava/lang/Boolean;
+     532: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     535: pop
+     536: aload_0
+     537: ldc           #94                 // String keys
+     539: aload         4
+     541: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     544: pop
+     545: aload_0
+     546: areturn
+
+  private static java.util.HashMap<java.lang.String, java.lang.Object> getRoomState();
+    Code:
+       0: invokestatic  #25                 // Method com/megacrit/cardcrawl/dungeons/AbstractDungeon.getCurrRoom:()Lcom/megacrit/cardcrawl/rooms/AbstractRoom;
+       3: astore_0
+       4: new           #2                  // class java/util/HashMap
+       7: dup
+       8: invokespecial #3                  // Method java/util/HashMap."<init>":()V
+      11: astore_1
+      12: aload_0
+      13: instanceof    #95                 // class com/megacrit/cardcrawl/rooms/TreasureRoom
+      16: ifeq          62
+      19: aload_1
+      20: ldc           #96                 // String chest_type
+      22: aload_0
+      23: checkcast     #95                 // class com/megacrit/cardcrawl/rooms/TreasureRoom
+      26: getfield      #97                 // Field com/megacrit/cardcrawl/rooms/TreasureRoom.chest:Lcom/megacrit/cardcrawl/rewards/chests/AbstractChest;
+      29: invokevirtual #34                 // Method java/lang/Object.getClass:()Ljava/lang/Class;
+      32: invokevirtual #35                 // Method java/lang/Class.getSimpleName:()Ljava/lang/String;
+      35: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      38: pop
+      39: aload_1
+      40: ldc           #98                 // String chest_open
+      42: aload_0
+      43: checkcast     #95                 // class com/megacrit/cardcrawl/rooms/TreasureRoom
+      46: getfield      #97                 // Field com/megacrit/cardcrawl/rooms/TreasureRoom.chest:Lcom/megacrit/cardcrawl/rewards/chests/AbstractChest;
+      49: getfield      #99                 // Field com/megacrit/cardcrawl/rewards/chests/AbstractChest.isOpen:Z
+      52: invokestatic  #9                  // Method java/lang/Boolean.valueOf:(Z)Ljava/lang/Boolean;
+      55: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      58: pop
+      59: goto          154
+      62: aload_0
+      63: instanceof    #100                // class com/megacrit/cardcrawl/rooms/TreasureRoomBoss
+      66: ifeq          112
+      69: aload_1
+      70: ldc           #96                 // String chest_type
+      72: aload_0
+      73: checkcast     #100                // class com/megacrit/cardcrawl/rooms/TreasureRoomBoss
+      76: getfield      #101                // Field com/megacrit/cardcrawl/rooms/TreasureRoomBoss.chest:Lcom/megacrit/cardcrawl/rewards/chests/AbstractChest;
+      79: invokevirtual #34                 // Method java/lang/Object.getClass:()Ljava/lang/Class;
+      82: invokevirtual #35                 // Method java/lang/Class.getSimpleName:()Ljava/lang/String;
+      85: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      88: pop
+      89: aload_1
+      90: ldc           #98                 // String chest_open
+      92: aload_0
+      93: checkcast     #100                // class com/megacrit/cardcrawl/rooms/TreasureRoomBoss
+      96: getfield      #101                // Field com/megacrit/cardcrawl/rooms/TreasureRoomBoss.chest:Lcom/megacrit/cardcrawl/rewards/chests/AbstractChest;
+      99: getfield      #99                 // Field com/megacrit/cardcrawl/rewards/chests/AbstractChest.isOpen:Z
+     102: invokestatic  #9                  // Method java/lang/Boolean.valueOf:(Z)Ljava/lang/Boolean;
+     105: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     108: pop
+     109: goto          154
+     112: aload_0
+     113: instanceof    #102                // class com/megacrit/cardcrawl/rooms/RestRoom
+     116: ifeq          154
+     119: aload_1
+     120: ldc           #103                // String has_rested
+     122: aload_0
+     123: getfield      #26                 // Field com/megacrit/cardcrawl/rooms/AbstractRoom.phase:Lcom/megacrit/cardcrawl/rooms/AbstractRoom$RoomPhase;
+     126: getstatic     #104                // Field com/megacrit/cardcrawl/rooms/AbstractRoom$RoomPhase.COMPLETE:Lcom/megacrit/cardcrawl/rooms/AbstractRoom$RoomPhase;
+     129: if_acmpne     136
+     132: iconst_1
+     133: goto          137
+     136: iconst_0
+     137: invokestatic  #9                  // Method java/lang/Boolean.valueOf:(Z)Ljava/lang/Boolean;
+     140: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     143: pop
+     144: aload_1
+     145: ldc           #105                // String rest_options
+     147: invokestatic  #106                // Method communicationmod/ChoiceScreenUtils.getRestRoomChoices:()Ljava/util/ArrayList;
+     150: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     153: pop
+     154: aload_1
+     155: areturn
+
+  private static java.lang.String removeTextFormatting(java.lang.String);
+    Code:
+       0: aload_0
+       1: ldc           #107                // String ~|@(\S+)~|@
+       3: ldc           #108                // String $1
+       5: invokevirtual #109                // Method java/lang/String.replaceAll:(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+       8: astore_0
+       9: aload_0
+      10: ldc           #110                // String #.|NL
+      12: ldc           #111                // String
+      14: invokevirtual #109                // Method java/lang/String.replaceAll:(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+      17: areturn
+
+  private static java.util.HashMap<java.lang.String, java.lang.Object> getEventState();
+    Code:
+       0: new           #2                  // class java/util/HashMap
+       3: dup
+       4: invokespecial #3                  // Method java/util/HashMap."<init>":()V
+       7: astore_0
+       8: new           #58                 // class java/util/ArrayList
+      11: dup
+      12: invokespecial #59                 // Method java/util/ArrayList."<init>":()V
+      15: astore_1
+      16: invokestatic  #112                // Method communicationmod/ChoiceScreenUtils.getEventDialogType:()Lcommunicationmod/ChoiceScreenUtils$EventDialogType;
+      19: astore_2
+      20: invokestatic  #25                 // Method com/megacrit/cardcrawl/dungeons/AbstractDungeon.getCurrRoom:()Lcom/megacrit/cardcrawl/rooms/AbstractRoom;
+      23: getfield      #113                // Field com/megacrit/cardcrawl/rooms/AbstractRoom.event:Lcom/megacrit/cardcrawl/events/AbstractEvent;
+      26: astore_3
+      27: iconst_0
+      28: istore        4
+      30: aload_2
+      31: getstatic     #114                // Field communicationmod/ChoiceScreenUtils$EventDialogType.IMAGE:Lcommunicationmod/ChoiceScreenUtils$EventDialogType;
+      34: if_acmpeq     44
+      37: aload_2
+      38: getstatic     #115                // Field communicationmod/ChoiceScreenUtils$EventDialogType.ROOM:Lcommunicationmod/ChoiceScreenUtils$EventDialogType;
+      41: if_acmpne     181
+      44: invokestatic  #116                // Method communicationmod/ChoiceScreenUtils.getEventButtons:()Ljava/util/ArrayList;
+      47: invokevirtual #61                 // Method java/util/ArrayList.iterator:()Ljava/util/Iterator;
+      50: astore        5
+      52: aload         5
+      54: invokeinterface #62,  1           // InterfaceMethod java/util/Iterator.hasNext:()Z
+      59: ifeq          165
+      62: aload         5
+      64: invokeinterface #63,  1           // InterfaceMethod java/util/Iterator.next:()Ljava/lang/Object;
+      69: checkcast     #117                // class com/megacrit/cardcrawl/ui/buttons/LargeDialogOptionButton
+      72: astore        6
+      74: new           #2                  // class java/util/HashMap
+      77: dup
+      78: invokespecial #3                  // Method java/util/HashMap."<init>":()V
+      81: astore        7
+      83: aload         7
+      85: ldc           #118                // String text
+      87: aload         6
+      89: getfield      #119                // Field com/megacrit/cardcrawl/ui/buttons/LargeDialogOptionButton.msg:Ljava/lang/String;
+      92: invokestatic  #120                // Method removeTextFormatting:(Ljava/lang/String;)Ljava/lang/String;
+      95: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      98: pop
+      99: aload         7
+     101: ldc           #121                // String disabled
+     103: aload         6
+     105: getfield      #122                // Field com/megacrit/cardcrawl/ui/buttons/LargeDialogOptionButton.isDisabled:Z
+     108: invokestatic  #9                  // Method java/lang/Boolean.valueOf:(Z)Ljava/lang/Boolean;
+     111: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     114: pop
+     115: aload         7
+     117: ldc           #123                // String label
+     119: aload         6
+     121: getfield      #119                // Field com/megacrit/cardcrawl/ui/buttons/LargeDialogOptionButton.msg:Ljava/lang/String;
+     124: invokestatic  #124                // Method communicationmod/ChoiceScreenUtils.getOptionName:(Ljava/lang/String;)Ljava/lang/String;
+     127: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     130: pop
+     131: aload         6
+     133: getfield      #122                // Field com/megacrit/cardcrawl/ui/buttons/LargeDialogOptionButton.isDisabled:Z
+     136: ifne          155
+     139: aload         7
+     141: ldc           #125                // String choice_index
+     143: iload         4
+     145: invokestatic  #40                 // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;
+     148: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     151: pop
+     152: iinc          4, 1
+     155: aload_1
+     156: aload         7
+     158: invokevirtual #66                 // Method java/util/ArrayList.add:(Ljava/lang/Object;)Z
+     161: pop
+     162: goto          52
+     165: aload_0
+     166: ldc           #126                // String body_text
+     168: getstatic     #127                // Field communicationmod/patches/UpdateBodyTextPatch.bodyText:Ljava/lang/String;
+     171: invokestatic  #120                // Method removeTextFormatting:(Ljava/lang/String;)Ljava/lang/String;
+     174: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     177: pop
+     178: goto          287
+     181: invokestatic  #128                // Method communicationmod/ChoiceScreenUtils.getEventScreenChoices:()Ljava/util/ArrayList;
+     184: invokevirtual #61                 // Method java/util/ArrayList.iterator:()Ljava/util/Iterator;
+     187: astore        5
+     189: aload         5
+     191: invokeinterface #62,  1           // InterfaceMethod java/util/Iterator.hasNext:()Z
+     196: ifeq          278
+     199: aload         5
+     201: invokeinterface #63,  1           // InterfaceMethod java/util/Iterator.next:()Ljava/lang/Object;
+     206: checkcast     #129                // class java/lang/String
+     209: astore        6
+     211: new           #2                  // class java/util/HashMap
+     214: dup
+     215: invokespecial #3                  // Method java/util/HashMap."<init>":()V
+     218: astore        7
+     220: aload         7
+     222: ldc           #118                // String text
+     224: aload         6
+     226: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     229: pop
+     230: aload         7
+     232: ldc           #121                // String disabled
+     234: iconst_0
+     235: invokestatic  #9                  // Method java/lang/Boolean.valueOf:(Z)Ljava/lang/Boolean;
+     238: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     241: pop
+     242: aload         7
+     244: ldc           #123                // String label
+     246: aload         6
+     248: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     251: pop
+     252: aload         7
+     254: ldc           #125                // String choice_index
+     256: iload         4
+     258: invokestatic  #40                 // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;
+     261: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     264: pop
+     265: iinc          4, 1
+     268: aload_1
+     269: aload         7
+     271: invokevirtual #66                 // Method java/util/ArrayList.add:(Ljava/lang/Object;)Z
+     274: pop
+     275: goto          189
+     278: aload_0
+     279: ldc           #126                // String body_text
+     281: ldc           #111                // String
+     283: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     286: pop
+     287: aload_0
+     288: ldc           #130                // String event_name
+     290: aload_3
+     291: invokevirtual #34                 // Method java/lang/Object.getClass:()Ljava/lang/Class;
+     294: ldc           #131                // String NAME
+     296: invokestatic  #132                // Method basemod/ReflectionHacks.getPrivateStatic:(Ljava/lang/Class;Ljava/lang/String;)Ljava/lang/Object;
+     299: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     302: pop
+     303: aload_3
+     304: instanceof    #133                // class com/megacrit/cardcrawl/neow/NeowEvent
+     307: ifeq          322
+     310: aload_0
+     311: ldc           #134                // String event_id
+     313: ldc           #135                // String Neow Event
+     315: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     318: pop
+     319: goto          379
+     322: aload_3
+     323: invokevirtual #34                 // Method java/lang/Object.getClass:()Ljava/lang/Class;
+     326: ldc           #136                // String ID
+     328: invokevirtual #137                // Method java/lang/Class.getDeclaredField:(Ljava/lang/String;)Ljava/lang/reflect/Field;
+     331: astore        5
+     333: aload_0
+     334: ldc           #134                // String event_id
+     336: aload         5
+     338: aconst_null
+     339: invokevirtual #138                // Method java/lang/reflect/Field.get:(Ljava/lang/Object;)Ljava/lang/Object;
+     342: checkcast     #129                // class java/lang/String
+     345: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     348: pop
+     349: goto          363
+     352: astore        5
+     354: aload_0
+     355: ldc           #134                // String event_id
+     357: ldc           #111                // String
+     359: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     362: pop
+     363: aload_0
+     364: ldc           #134                // String event_id
+     366: aload_3
+     367: invokevirtual #34                 // Method java/lang/Object.getClass:()Ljava/lang/Class;
+     370: ldc           #136                // String ID
+     372: invokestatic  #132                // Method basemod/ReflectionHacks.getPrivateStatic:(Ljava/lang/Class;Ljava/lang/String;)Ljava/lang/Object;
+     375: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     378: pop
+     379: aload_0
+     380: ldc           #141                // String options
+     382: aload_1
+     383: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     386: pop
+     387: aload_0
+     388: areturn
+    Exception table:
+       from    to  target type
+         322   349   352   Class java/lang/NoSuchFieldException
+         322   349   352   Class java/lang/IllegalAccessException
+
+  private static java.util.HashMap<java.lang.String, java.lang.Object> getCardRewardState();
+    Code:
+       0: new           #2                  // class java/util/HashMap
+       3: dup
+       4: invokespecial #3                  // Method java/util/HashMap."<init>":()V
+       7: astore_0
+       8: aload_0
+       9: ldc           #142                // String bowl_available
+      11: invokestatic  #143                // Method communicationmod/ChoiceScreenUtils.isBowlAvailable:()Z
+      14: invokestatic  #9                  // Method java/lang/Boolean.valueOf:(Z)Ljava/lang/Boolean;
+      17: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      20: pop
+      21: aload_0
+      22: ldc           #144                // String skip_available
+      24: invokestatic  #145                // Method communicationmod/ChoiceScreenUtils.isCardRewardSkipAvailable:()Z
+      27: invokestatic  #9                  // Method java/lang/Boolean.valueOf:(Z)Ljava/lang/Boolean;
+      30: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      33: pop
+      34: new           #58                 // class java/util/ArrayList
+      37: dup
+      38: invokespecial #59                 // Method java/util/ArrayList."<init>":()V
+      41: astore_1
+      42: getstatic     #146                // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.cardRewardScreen:Lcom/megacrit/cardcrawl/screens/CardRewardScreen;
+      45: getfield      #147                // Field com/megacrit/cardcrawl/screens/CardRewardScreen.rewardGroup:Ljava/util/ArrayList;
+      48: invokevirtual #61                 // Method java/util/ArrayList.iterator:()Ljava/util/Iterator;
+      51: astore_2
+      52: aload_2
+      53: invokeinterface #62,  1           // InterfaceMethod java/util/Iterator.hasNext:()Z
+      58: ifeq          83
+      61: aload_2
+      62: invokeinterface #63,  1           // InterfaceMethod java/util/Iterator.next:()Ljava/lang/Object;
+      67: checkcast     #70                 // class com/megacrit/cardcrawl/cards/AbstractCard
+      70: astore_3
+      71: aload_1
+      72: aload_3
+      73: invokestatic  #71                 // Method convertCardToJson:(Lcom/megacrit/cardcrawl/cards/AbstractCard;)Ljava/util/HashMap;
+      76: invokevirtual #66                 // Method java/util/ArrayList.add:(Ljava/lang/Object;)Z
+      79: pop
+      80: goto          52
+      83: aload_0
+      84: ldc           #148                // String cards
+      86: aload_1
+      87: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      90: pop
+      91: aload_0
+      92: areturn
+
+  private static java.util.HashMap<java.lang.String, java.lang.Object> getCombatRewardState();
+    Code:
+       0: new           #2                  // class java/util/HashMap
+       3: dup
+       4: invokespecial #3                  // Method java/util/HashMap."<init>":()V
+       7: astore_0
+       8: new           #58                 // class java/util/ArrayList
+      11: dup
+      12: invokespecial #59                 // Method java/util/ArrayList."<init>":()V
+      15: astore_1
+      16: getstatic     #149                // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.combatRewardScreen:Lcom/megacrit/cardcrawl/screens/CombatRewardScreen;
+      19: getfield      #150                // Field com/megacrit/cardcrawl/screens/CombatRewardScreen.rewards:Ljava/util/ArrayList;
+      22: invokevirtual #61                 // Method java/util/ArrayList.iterator:()Ljava/util/Iterator;
+      25: astore_2
+      26: aload_2
+      27: invokeinterface #62,  1           // InterfaceMethod java/util/Iterator.hasNext:()Z
+      32: ifeq          306
+      35: aload_2
+      36: invokeinterface #63,  1           // InterfaceMethod java/util/Iterator.next:()Ljava/lang/Object;
+      41: checkcast     #151                // class com/megacrit/cardcrawl/rewards/RewardItem
+      44: astore_3
+      45: new           #2                  // class java/util/HashMap
+      48: dup
+      49: invokespecial #3                  // Method java/util/HashMap."<init>":()V
+      52: astore        4
+      54: aload         4
+      56: ldc           #152                // String reward_type
+      58: aload_3
+      59: getfield      #153                // Field com/megacrit/cardcrawl/rewards/RewardItem.type:Lcom/megacrit/cardcrawl/rewards/RewardItem$RewardType;
+      62: invokevirtual #154                // Method com/megacrit/cardcrawl/rewards/RewardItem$RewardType.name:()Ljava/lang/String;
+      65: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      68: pop
+      69: getstatic     #155                // Field communicationmod/GameStateConverter$1.$SwitchMap$com$megacrit$cardcrawl$rewards$RewardItem$RewardType:[I
+      72: aload_3
+      73: getfield      #153                // Field com/megacrit/cardcrawl/rewards/RewardItem.type:Lcom/megacrit/cardcrawl/rewards/RewardItem$RewardType;
+      76: invokevirtual #156                // Method com/megacrit/cardcrawl/rewards/RewardItem$RewardType.ordinal:()I
+      79: iaload
+      80: tableswitch   { // 1 to 6
+                     1: 120
+                     2: 120
+                     3: 143
+                     4: 217
+                     5: 235
+                     6: 253
+               default: 296
+          }
+     120: aload         4
+     122: ldc           #49                 // String gold
+     124: aload_3
+     125: getfield      #157                // Field com/megacrit/cardcrawl/rewards/RewardItem.goldAmt:I
+     128: aload_3
+     129: getfield      #158                // Field com/megacrit/cardcrawl/rewards/RewardItem.bonusGold:I
+     132: iadd
+     133: invokestatic  #40                 // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;
+     136: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     139: pop
+     140: goto          296
+     143: new           #58                 // class java/util/ArrayList
+     146: dup
+     147: invokespecial #59                 // Method java/util/ArrayList."<init>":()V
+     150: astore        5
+     152: aload_3
+     153: getfield      #159                // Field com/megacrit/cardcrawl/rewards/RewardItem.cards:Ljava/util/ArrayList;
+     156: ifnull        204
+     159: aload_3
+     160: getfield      #159                // Field com/megacrit/cardcrawl/rewards/RewardItem.cards:Ljava/util/ArrayList;
+     163: invokevirtual #61                 // Method java/util/ArrayList.iterator:()Ljava/util/Iterator;
+     166: astore        6
+     168: aload         6
+     170: invokeinterface #62,  1           // InterfaceMethod java/util/Iterator.hasNext:()Z
+     175: ifeq          204
+     178: aload         6
+     180: invokeinterface #63,  1           // InterfaceMethod java/util/Iterator.next:()Ljava/lang/Object;
+     185: checkcast     #70                 // class com/megacrit/cardcrawl/cards/AbstractCard
+     188: astore        7
+     190: aload         5
+     192: aload         7
+     194: invokestatic  #71                 // Method convertCardToJson:(Lcom/megacrit/cardcrawl/cards/AbstractCard;)Ljava/util/HashMap;
+     197: invokevirtual #66                 // Method java/util/ArrayList.add:(Ljava/lang/Object;)Z
+     200: pop
+     201: goto          168
+     204: aload         4
+     206: ldc           #148                // String cards
+     208: aload         5
+     210: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     213: pop
+     214: goto          296
+     217: aload         4
+     219: ldc           #160                // String relic
+     221: aload_3
+     222: getfield      #161                // Field com/megacrit/cardcrawl/rewards/RewardItem.relic:Lcom/megacrit/cardcrawl/relics/AbstractRelic;
+     225: invokestatic  #65                 // Method convertRelicToJson:(Lcom/megacrit/cardcrawl/relics/AbstractRelic;)Ljava/util/HashMap;
+     228: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     231: pop
+     232: goto          296
+     235: aload         4
+     237: ldc           #162                // String potion
+     239: aload_3
+     240: getfield      #163                // Field com/megacrit/cardcrawl/rewards/RewardItem.potion:Lcom/megacrit/cardcrawl/potions/AbstractPotion;
+     243: invokestatic  #75                 // Method convertPotionToJson:(Lcom/megacrit/cardcrawl/potions/AbstractPotion;)Ljava/util/HashMap;
+     246: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     249: pop
+     250: goto          296
+     253: aload_3
+     254: getfield      #164                // Field com/megacrit/cardcrawl/rewards/RewardItem.relicLink:Lcom/megacrit/cardcrawl/rewards/RewardItem;
+     257: ifnull        281
+     260: aload         4
+     262: ldc           #165                // String link
+     264: aload_3
+     265: getfield      #164                // Field com/megacrit/cardcrawl/rewards/RewardItem.relicLink:Lcom/megacrit/cardcrawl/rewards/RewardItem;
+     268: getfield      #161                // Field com/megacrit/cardcrawl/rewards/RewardItem.relic:Lcom/megacrit/cardcrawl/relics/AbstractRelic;
+     271: invokestatic  #65                 // Method convertRelicToJson:(Lcom/megacrit/cardcrawl/relics/AbstractRelic;)Ljava/util/HashMap;
+     274: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     277: pop
+     278: goto          296
+     281: aload         4
+     283: ldc           #165                // String link
+     285: new           #2                  // class java/util/HashMap
+     288: dup
+     289: invokespecial #3                  // Method java/util/HashMap."<init>":()V
+     292: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     295: pop
+     296: aload_1
+     297: aload         4
+     299: invokevirtual #66                 // Method java/util/ArrayList.add:(Ljava/lang/Object;)Z
+     302: pop
+     303: goto          26
+     306: aload_0
+     307: ldc           #166                // String rewards
+     309: aload_1
+     310: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     313: pop
+     314: aload_0
+     315: areturn
+
+  private static java.util.HashMap<java.lang.String, java.lang.Object> getMapScreenState();
+    Code:
+       0: new           #2                  // class java/util/HashMap
+       3: dup
+       4: invokespecial #3                  // Method java/util/HashMap."<init>":()V
+       7: astore_0
+       8: invokestatic  #167                // Method com/megacrit/cardcrawl/dungeons/AbstractDungeon.getCurrMapNode:()Lcom/megacrit/cardcrawl/map/MapRoomNode;
+      11: ifnull        27
+      14: aload_0
+      15: ldc           #168                // String current_node
+      17: invokestatic  #167                // Method com/megacrit/cardcrawl/dungeons/AbstractDungeon.getCurrMapNode:()Lcom/megacrit/cardcrawl/map/MapRoomNode;
+      20: invokestatic  #169                // Method convertMapRoomNodeToJson:(Lcom/megacrit/cardcrawl/map/MapRoomNode;)Ljava/util/HashMap;
+      23: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      26: pop
+      27: new           #58                 // class java/util/ArrayList
+      30: dup
+      31: invokespecial #59                 // Method java/util/ArrayList."<init>":()V
+      34: astore_1
+      35: invokestatic  #170                // Method communicationmod/ChoiceScreenUtils.getMapScreenNodeChoices:()Ljava/util/ArrayList;
+      38: invokevirtual #61                 // Method java/util/ArrayList.iterator:()Ljava/util/Iterator;
+      41: astore_2
+      42: aload_2
+      43: invokeinterface #62,  1           // InterfaceMethod java/util/Iterator.hasNext:()Z
+      48: ifeq          73
+      51: aload_2
+      52: invokeinterface #63,  1           // InterfaceMethod java/util/Iterator.next:()Ljava/lang/Object;
+      57: checkcast     #171                // class com/megacrit/cardcrawl/map/MapRoomNode
+      60: astore_3
+      61: aload_1
+      62: aload_3
+      63: invokestatic  #169                // Method convertMapRoomNodeToJson:(Lcom/megacrit/cardcrawl/map/MapRoomNode;)Ljava/util/HashMap;
+      66: invokevirtual #66                 // Method java/util/ArrayList.add:(Ljava/lang/Object;)Z
+      69: pop
+      70: goto          42
+      73: aload_0
+      74: ldc           #172                // String next_nodes
+      76: aload_1
+      77: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      80: pop
+      81: aload_0
+      82: ldc           #173                // String first_node_chosen
+      84: getstatic     #174                // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.firstRoomChosen:Z
+      87: invokestatic  #9                  // Method java/lang/Boolean.valueOf:(Z)Ljava/lang/Boolean;
+      90: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      93: pop
+      94: aload_0
+      95: ldc           #175                // String boss_available
+      97: invokestatic  #176                // Method communicationmod/ChoiceScreenUtils.bossNodeAvailable:()Z
+     100: invokestatic  #9                  // Method java/lang/Boolean.valueOf:(Z)Ljava/lang/Boolean;
+     103: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     106: pop
+     107: aload_0
+     108: areturn
+
+  private static java.util.HashMap<java.lang.String, java.lang.Object> getBossRewardState();
+    Code:
+       0: new           #2                  // class java/util/HashMap
+       3: dup
+       4: invokespecial #3                  // Method java/util/HashMap."<init>":()V
+       7: astore_0
+       8: new           #58                 // class java/util/ArrayList
+      11: dup
+      12: invokespecial #59                 // Method java/util/ArrayList."<init>":()V
+      15: astore_1
+      16: getstatic     #177                // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.bossRelicScreen:Lcom/megacrit/cardcrawl/screens/select/BossRelicSelectScreen;
+      19: getfield      #178                // Field com/megacrit/cardcrawl/screens/select/BossRelicSelectScreen.relics:Ljava/util/ArrayList;
+      22: invokevirtual #61                 // Method java/util/ArrayList.iterator:()Ljava/util/Iterator;
+      25: astore_2
+      26: aload_2
+      27: invokeinterface #62,  1           // InterfaceMethod java/util/Iterator.hasNext:()Z
+      32: ifeq          57
+      35: aload_2
+      36: invokeinterface #63,  1           // InterfaceMethod java/util/Iterator.next:()Ljava/lang/Object;
+      41: checkcast     #64                 // class com/megacrit/cardcrawl/relics/AbstractRelic
+      44: astore_3
+      45: aload_1
+      46: aload_3
+      47: invokestatic  #65                 // Method convertRelicToJson:(Lcom/megacrit/cardcrawl/relics/AbstractRelic;)Ljava/util/HashMap;
+      50: invokevirtual #66                 // Method java/util/ArrayList.add:(Ljava/lang/Object;)Z
+      53: pop
+      54: goto          26
+      57: aload_0
+      58: ldc           #67                 // String relics
+      60: aload_1
+      61: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      64: pop
+      65: aload_0
+      66: areturn
+
+  private static java.util.HashMap<java.lang.String, java.lang.Object> getShopScreenState();
+    Code:
+       0: new           #2                  // class java/util/HashMap
+       3: dup
+       4: invokespecial #3                  // Method java/util/HashMap."<init>":()V
+       7: astore_0
+       8: new           #58                 // class java/util/ArrayList
+      11: dup
+      12: invokespecial #59                 // Method java/util/ArrayList."<init>":()V
+      15: astore_1
+      16: new           #58                 // class java/util/ArrayList
+      19: dup
+      20: invokespecial #59                 // Method java/util/ArrayList."<init>":()V
+      23: astore_2
+      24: new           #58                 // class java/util/ArrayList
+      27: dup
+      28: invokespecial #59                 // Method java/util/ArrayList."<init>":()V
+      31: astore_3
+      32: invokestatic  #179                // Method communicationmod/ChoiceScreenUtils.getShopScreenCards:()Ljava/util/ArrayList;
+      35: invokevirtual #61                 // Method java/util/ArrayList.iterator:()Ljava/util/Iterator;
+      38: astore        4
+      40: aload         4
+      42: invokeinterface #62,  1           // InterfaceMethod java/util/Iterator.hasNext:()Z
+      47: ifeq          95
+      50: aload         4
+      52: invokeinterface #63,  1           // InterfaceMethod java/util/Iterator.next:()Ljava/lang/Object;
+      57: checkcast     #70                 // class com/megacrit/cardcrawl/cards/AbstractCard
+      60: astore        5
+      62: aload         5
+      64: invokestatic  #71                 // Method convertCardToJson:(Lcom/megacrit/cardcrawl/cards/AbstractCard;)Ljava/util/HashMap;
+      67: astore        6
+      69: aload         6
+      71: ldc           #180                // String price
+      73: aload         5
+      75: getfield      #181                // Field com/megacrit/cardcrawl/cards/AbstractCard.price:I
+      78: invokestatic  #40                 // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;
+      81: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      84: pop
+      85: aload_1
+      86: aload         6
+      88: invokevirtual #66                 // Method java/util/ArrayList.add:(Ljava/lang/Object;)Z
+      91: pop
+      92: goto          40
+      95: invokestatic  #182                // Method communicationmod/ChoiceScreenUtils.getShopScreenRelics:()Ljava/util/ArrayList;
+      98: invokevirtual #61                 // Method java/util/ArrayList.iterator:()Ljava/util/Iterator;
+     101: astore        4
+     103: aload         4
+     105: invokeinterface #62,  1           // InterfaceMethod java/util/Iterator.hasNext:()Z
+     110: ifeq          161
+     113: aload         4
+     115: invokeinterface #63,  1           // InterfaceMethod java/util/Iterator.next:()Ljava/lang/Object;
+     120: checkcast     #183                // class com/megacrit/cardcrawl/shop/StoreRelic
+     123: astore        5
+     125: aload         5
+     127: getfield      #184                // Field com/megacrit/cardcrawl/shop/StoreRelic.relic:Lcom/megacrit/cardcrawl/relics/AbstractRelic;
+     130: invokestatic  #65                 // Method convertRelicToJson:(Lcom/megacrit/cardcrawl/relics/AbstractRelic;)Ljava/util/HashMap;
+     133: astore        6
+     135: aload         6
+     137: ldc           #180                // String price
+     139: aload         5
+     141: getfield      #185                // Field com/megacrit/cardcrawl/shop/StoreRelic.price:I
+     144: invokestatic  #40                 // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;
+     147: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     150: pop
+     151: aload_2
+     152: aload         6
+     154: invokevirtual #66                 // Method java/util/ArrayList.add:(Ljava/lang/Object;)Z
+     157: pop
+     158: goto          103
+     161: invokestatic  #186                // Method communicationmod/ChoiceScreenUtils.getShopScreenPotions:()Ljava/util/ArrayList;
+     164: invokevirtual #61                 // Method java/util/ArrayList.iterator:()Ljava/util/Iterator;
+     167: astore        4
+     169: aload         4
+     171: invokeinterface #62,  1           // InterfaceMethod java/util/Iterator.hasNext:()Z
+     176: ifeq          227
+     179: aload         4
+     181: invokeinterface #63,  1           // InterfaceMethod java/util/Iterator.next:()Ljava/lang/Object;
+     186: checkcast     #187                // class com/megacrit/cardcrawl/shop/StorePotion
+     189: astore        5
+     191: aload         5
+     193: getfield      #188                // Field com/megacrit/cardcrawl/shop/StorePotion.potion:Lcom/megacrit/cardcrawl/potions/AbstractPotion;
+     196: invokestatic  #75                 // Method convertPotionToJson:(Lcom/megacrit/cardcrawl/potions/AbstractPotion;)Ljava/util/HashMap;
+     199: astore        6
+     201: aload         6
+     203: ldc           #180                // String price
+     205: aload         5
+     207: getfield      #189                // Field com/megacrit/cardcrawl/shop/StorePotion.price:I
+     210: invokestatic  #40                 // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;
+     213: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     216: pop
+     217: aload_3
+     218: aload         6
+     220: invokevirtual #66                 // Method java/util/ArrayList.add:(Ljava/lang/Object;)Z
+     223: pop
+     224: goto          169
+     227: aload_0
+     228: ldc           #148                // String cards
+     230: aload_1
+     231: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     234: pop
+     235: aload_0
+     236: ldc           #67                 // String relics
+     238: aload_2
+     239: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     242: pop
+     243: aload_0
+     244: ldc           #76                 // String potions
+     246: aload_3
+     247: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     250: pop
+     251: aload_0
+     252: ldc           #190                // String purge_available
+     254: getstatic     #191                // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.shopScreen:Lcom/megacrit/cardcrawl/shop/ShopScreen;
+     257: getfield      #192                // Field com/megacrit/cardcrawl/shop/ShopScreen.purgeAvailable:Z
+     260: invokestatic  #9                  // Method java/lang/Boolean.valueOf:(Z)Ljava/lang/Boolean;
+     263: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     266: pop
+     267: aload_0
+     268: ldc           #193                // String purge_cost
+     270: getstatic     #194                // Field com/megacrit/cardcrawl/shop/ShopScreen.actualPurgeCost:I
+     273: invokestatic  #40                 // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;
+     276: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     279: pop
+     280: aload_0
+     281: areturn
+
+  private static java.util.HashMap<java.lang.String, java.lang.Object> getGridState();
+    Code:
+       0: new           #2                  // class java/util/HashMap
+       3: dup
+       4: invokespecial #3                  // Method java/util/HashMap."<init>":()V
+       7: astore_0
+       8: new           #58                 // class java/util/ArrayList
+      11: dup
+      12: invokespecial #59                 // Method java/util/ArrayList."<init>":()V
+      15: astore_1
+      16: new           #58                 // class java/util/ArrayList
+      19: dup
+      20: invokespecial #59                 // Method java/util/ArrayList."<init>":()V
+      23: astore_2
+      24: invokestatic  #195                // Method communicationmod/ChoiceScreenUtils.getGridScreenCards:()Ljava/util/ArrayList;
+      27: astore_3
+      28: getstatic     #196                // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.gridSelectScreen:Lcom/megacrit/cardcrawl/screens/select/GridCardSelectScreen;
+      31: astore        4
+      33: aload_3
+      34: invokevirtual #61                 // Method java/util/ArrayList.iterator:()Ljava/util/Iterator;
+      37: astore        5
+      39: aload         5
+      41: invokeinterface #62,  1           // InterfaceMethod java/util/Iterator.hasNext:()Z
+      46: ifeq          74
+      49: aload         5
+      51: invokeinterface #63,  1           // InterfaceMethod java/util/Iterator.next:()Ljava/lang/Object;
+      56: checkcast     #70                 // class com/megacrit/cardcrawl/cards/AbstractCard
+      59: astore        6
+      61: aload_1
+      62: aload         6
+      64: invokestatic  #71                 // Method convertCardToJson:(Lcom/megacrit/cardcrawl/cards/AbstractCard;)Ljava/util/HashMap;
+      67: invokevirtual #66                 // Method java/util/ArrayList.add:(Ljava/lang/Object;)Z
+      70: pop
+      71: goto          39
+      74: aload         4
+      76: getfield      #197                // Field com/megacrit/cardcrawl/screens/select/GridCardSelectScreen.selectedCards:Ljava/util/ArrayList;
+      79: invokevirtual #61                 // Method java/util/ArrayList.iterator:()Ljava/util/Iterator;
+      82: astore        5
+      84: aload         5
+      86: invokeinterface #62,  1           // InterfaceMethod java/util/Iterator.hasNext:()Z
+      91: ifeq          119
+      94: aload         5
+      96: invokeinterface #63,  1           // InterfaceMethod java/util/Iterator.next:()Ljava/lang/Object;
+     101: checkcast     #70                 // class com/megacrit/cardcrawl/cards/AbstractCard
+     104: astore        6
+     106: aload_2
+     107: aload         6
+     109: invokestatic  #71                 // Method convertCardToJson:(Lcom/megacrit/cardcrawl/cards/AbstractCard;)Ljava/util/HashMap;
+     112: invokevirtual #66                 // Method java/util/ArrayList.add:(Ljava/lang/Object;)Z
+     115: pop
+     116: goto          84
+     119: aload         4
+     121: ldc           #198                // class com/megacrit/cardcrawl/screens/select/GridCardSelectScreen
+     123: ldc           #199                // String numCards
+     125: invokestatic  #200                // Method basemod/ReflectionHacks.getPrivate:(Ljava/lang/Object;Ljava/lang/Class;Ljava/lang/String;)Ljava/lang/Object;
+     128: checkcast     #201                // class java/lang/Integer
+     131: invokevirtual #202                // Method java/lang/Integer.intValue:()I
+     134: istore        5
+     136: aload         4
+     138: ldc           #198                // class com/megacrit/cardcrawl/screens/select/GridCardSelectScreen
+     140: ldc           #203                // String forUpgrade
+     142: invokestatic  #200                // Method basemod/ReflectionHacks.getPrivate:(Ljava/lang/Object;Ljava/lang/Class;Ljava/lang/String;)Ljava/lang/Object;
+     145: checkcast     #204                // class java/lang/Boolean
+     148: invokevirtual #205                // Method java/lang/Boolean.booleanValue:()Z
+     151: istore        6
+     153: aload         4
+     155: ldc           #198                // class com/megacrit/cardcrawl/screens/select/GridCardSelectScreen
+     157: ldc           #206                // String forTransform
+     159: invokestatic  #200                // Method basemod/ReflectionHacks.getPrivate:(Ljava/lang/Object;Ljava/lang/Class;Ljava/lang/String;)Ljava/lang/Object;
+     162: checkcast     #204                // class java/lang/Boolean
+     165: invokevirtual #205                // Method java/lang/Boolean.booleanValue:()Z
+     168: istore        7
+     170: aload         4
+     172: ldc           #198                // class com/megacrit/cardcrawl/screens/select/GridCardSelectScreen
+     174: ldc           #207                // String forPurge
+     176: invokestatic  #200                // Method basemod/ReflectionHacks.getPrivate:(Ljava/lang/Object;Ljava/lang/Class;Ljava/lang/String;)Ljava/lang/Object;
+     179: checkcast     #204                // class java/lang/Boolean
+     182: invokevirtual #205                // Method java/lang/Boolean.booleanValue:()Z
+     185: istore        8
+     187: aload_0
+     188: ldc           #148                // String cards
+     190: aload_1
+     191: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     194: pop
+     195: aload_0
+     196: ldc           #208                // String selected_cards
+     198: aload_2
+     199: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     202: pop
+     203: aload_0
+     204: ldc           #209                // String num_cards
+     206: iload         5
+     208: invokestatic  #40                 // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;
+     211: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     214: pop
+     215: aload_0
+     216: ldc           #210                // String any_number
+     218: aload         4
+     220: getfield      #211                // Field com/megacrit/cardcrawl/screens/select/GridCardSelectScreen.anyNumber:Z
+     223: invokestatic  #9                  // Method java/lang/Boolean.valueOf:(Z)Ljava/lang/Boolean;
+     226: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     229: pop
+     230: aload_0
+     231: ldc           #212                // String for_upgrade
+     233: iload         6
+     235: invokestatic  #9                  // Method java/lang/Boolean.valueOf:(Z)Ljava/lang/Boolean;
+     238: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     241: pop
+     242: aload_0
+     243: ldc           #213                // String for_transform
+     245: iload         7
+     247: invokestatic  #9                  // Method java/lang/Boolean.valueOf:(Z)Ljava/lang/Boolean;
+     250: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     253: pop
+     254: aload_0
+     255: ldc           #214                // String for_purge
+     257: iload         8
+     259: invokestatic  #9                  // Method java/lang/Boolean.valueOf:(Z)Ljava/lang/Boolean;
+     262: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     265: pop
+     266: aload_0
+     267: ldc           #215                // String confirm_up
+     269: aload         4
+     271: getfield      #216                // Field com/megacrit/cardcrawl/screens/select/GridCardSelectScreen.confirmScreenUp:Z
+     274: ifne          285
+     277: aload         4
+     279: getfield      #217                // Field com/megacrit/cardcrawl/screens/select/GridCardSelectScreen.isJustForConfirming:Z
+     282: ifeq          289
+     285: iconst_1
+     286: goto          290
+     289: iconst_0
+     290: invokestatic  #9                  // Method java/lang/Boolean.valueOf:(Z)Ljava/lang/Boolean;
+     293: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     296: pop
+     297: aload_0
+     298: areturn
+
+  private static java.util.HashMap<java.lang.String, java.lang.Object> getHandSelectState();
+    Code:
+       0: new           #2                  // class java/util/HashMap
+       3: dup
+       4: invokespecial #3                  // Method java/util/HashMap."<init>":()V
+       7: astore_0
+       8: new           #58                 // class java/util/ArrayList
+      11: dup
+      12: invokespecial #59                 // Method java/util/ArrayList."<init>":()V
+      15: astore_1
+      16: new           #58                 // class java/util/ArrayList
+      19: dup
+      20: invokespecial #59                 // Method java/util/ArrayList."<init>":()V
+      23: astore_2
+      24: getstatic     #38                 // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.player:Lcom/megacrit/cardcrawl/characters/AbstractPlayer;
+      27: getfield      #218                // Field com/megacrit/cardcrawl/characters/AbstractPlayer.hand:Lcom/megacrit/cardcrawl/cards/CardGroup;
+      30: getfield      #69                 // Field com/megacrit/cardcrawl/cards/CardGroup.group:Ljava/util/ArrayList;
+      33: astore_3
+      34: aload_3
+      35: invokevirtual #61                 // Method java/util/ArrayList.iterator:()Ljava/util/Iterator;
+      38: astore        4
+      40: aload         4
+      42: invokeinterface #62,  1           // InterfaceMethod java/util/Iterator.hasNext:()Z
+      47: ifeq          75
+      50: aload         4
+      52: invokeinterface #63,  1           // InterfaceMethod java/util/Iterator.next:()Ljava/lang/Object;
+      57: checkcast     #70                 // class com/megacrit/cardcrawl/cards/AbstractCard
+      60: astore        5
+      62: aload_1
+      63: aload         5
+      65: invokestatic  #71                 // Method convertCardToJson:(Lcom/megacrit/cardcrawl/cards/AbstractCard;)Ljava/util/HashMap;
+      68: invokevirtual #66                 // Method java/util/ArrayList.add:(Ljava/lang/Object;)Z
+      71: pop
+      72: goto          40
+      75: aload_0
+      76: ldc           #219                // String hand
+      78: aload_1
+      79: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      82: pop
+      83: getstatic     #220                // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.handCardSelectScreen:Lcom/megacrit/cardcrawl/screens/select/HandCardSelectScreen;
+      86: getfield      #221                // Field com/megacrit/cardcrawl/screens/select/HandCardSelectScreen.selectedCards:Lcom/megacrit/cardcrawl/cards/CardGroup;
+      89: getfield      #69                 // Field com/megacrit/cardcrawl/cards/CardGroup.group:Ljava/util/ArrayList;
+      92: astore        4
+      94: aload         4
+      96: invokevirtual #61                 // Method java/util/ArrayList.iterator:()Ljava/util/Iterator;
+      99: astore        5
+     101: aload         5
+     103: invokeinterface #62,  1           // InterfaceMethod java/util/Iterator.hasNext:()Z
+     108: ifeq          136
+     111: aload         5
+     113: invokeinterface #63,  1           // InterfaceMethod java/util/Iterator.next:()Ljava/lang/Object;
+     118: checkcast     #70                 // class com/megacrit/cardcrawl/cards/AbstractCard
+     121: astore        6
+     123: aload_2
+     124: aload         6
+     126: invokestatic  #71                 // Method convertCardToJson:(Lcom/megacrit/cardcrawl/cards/AbstractCard;)Ljava/util/HashMap;
+     129: invokevirtual #66                 // Method java/util/ArrayList.add:(Ljava/lang/Object;)Z
+     132: pop
+     133: goto          101
+     136: aload_0
+     137: ldc           #222                // String selected
+     139: aload_2
+     140: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     143: pop
+     144: aload_0
+     145: ldc           #223                // String max_cards
+     147: getstatic     #220                // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.handCardSelectScreen:Lcom/megacrit/cardcrawl/screens/select/HandCardSelectScreen;
+     150: getfield      #224                // Field com/megacrit/cardcrawl/screens/select/HandCardSelectScreen.numCardsToSelect:I
+     153: invokestatic  #40                 // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;
+     156: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     159: pop
+     160: aload_0
+     161: ldc           #225                // String can_pick_zero
+     163: getstatic     #220                // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.handCardSelectScreen:Lcom/megacrit/cardcrawl/screens/select/HandCardSelectScreen;
+     166: getfield      #226                // Field com/megacrit/cardcrawl/screens/select/HandCardSelectScreen.canPickZero:Z
+     169: invokestatic  #9                  // Method java/lang/Boolean.valueOf:(Z)Ljava/lang/Boolean;
+     172: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     175: pop
+     176: aload_0
+     177: areturn
+
+  private static java.util.HashMap<java.lang.String, java.lang.Object> getGameOverState();
+    Code:
+       0: new           #2                  // class java/util/HashMap
+       3: dup
+       4: invokespecial #3                  // Method java/util/HashMap."<init>":()V
+       7: astore_0
+       8: iconst_0
+       9: istore_1
+      10: iconst_0
+      11: istore_2
+      12: getstatic     #18                 // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.screen:Lcom/megacrit/cardcrawl/dungeons/AbstractDungeon$CurrentScreen;
+      15: getstatic     #227                // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon$CurrentScreen.DEATH:Lcom/megacrit/cardcrawl/dungeons/AbstractDungeon$CurrentScreen;
+      18: if_acmpne     45
+      21: getstatic     #228                // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.deathScreen:Lcom/megacrit/cardcrawl/screens/DeathScreen;
+      24: ldc           #229                // class com/megacrit/cardcrawl/screens/GameOverScreen
+      26: ldc           #230                // String score
+      28: invokestatic  #200                // Method basemod/ReflectionHacks.getPrivate:(Ljava/lang/Object;Ljava/lang/Class;Ljava/lang/String;)Ljava/lang/Object;
+      31: checkcast     #201                // class java/lang/Integer
+      34: invokevirtual #202                // Method java/lang/Integer.intValue:()I
+      37: istore_1
+      38: getstatic     #231                // Field com/megacrit/cardcrawl/screens/GameOverScreen.isVictory:Z
+      41: istore_2
+      42: goto          73
+      45: getstatic     #18                 // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.screen:Lcom/megacrit/cardcrawl/dungeons/AbstractDungeon$CurrentScreen;
+      48: getstatic     #232                // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon$CurrentScreen.VICTORY:Lcom/megacrit/cardcrawl/dungeons/AbstractDungeon$CurrentScreen;
+      51: if_acmpne     73
+      54: getstatic     #233                // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.victoryScreen:Lcom/megacrit/cardcrawl/screens/VictoryScreen;
+      57: ldc           #229                // class com/megacrit/cardcrawl/screens/GameOverScreen
+      59: ldc           #230                // String score
+      61: invokestatic  #200                // Method basemod/ReflectionHacks.getPrivate:(Ljava/lang/Object;Ljava/lang/Class;Ljava/lang/String;)Ljava/lang/Object;
+      64: checkcast     #201                // class java/lang/Integer
+      67: invokevirtual #202                // Method java/lang/Integer.intValue:()I
+      70: istore_1
+      71: iconst_1
+      72: istore_2
+      73: aload_0
+      74: ldc           #230                // String score
+      76: iload_1
+      77: invokestatic  #40                 // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;
+      80: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      83: pop
+      84: aload_0
+      85: ldc           #234                // String victory
+      87: iload_2
+      88: invokestatic  #9                  // Method java/lang/Boolean.valueOf:(Z)Ljava/lang/Boolean;
+      91: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      94: pop
+      95: aload_0
+      96: areturn
+
+  private static java.util.HashMap<java.lang.String, java.lang.Object> getScreenState();
+    Code:
+       0: invokestatic  #23                 // Method communicationmod/ChoiceScreenUtils.getCurrentChoiceType:()Lcommunicationmod/ChoiceScreenUtils$ChoiceType;
+       3: astore_0
+       4: getstatic     #235                // Field communicationmod/GameStateConverter$1.$SwitchMap$communicationmod$ChoiceScreenUtils$ChoiceType:[I
+       7: aload_0
+       8: invokevirtual #236                // Method communicationmod/ChoiceScreenUtils$ChoiceType.ordinal:()I
+      11: iaload
+      12: tableswitch   { // 1 to 11
+                     1: 72
+                     2: 76
+                     3: 76
+                     4: 80
+                     5: 84
+                     6: 88
+                     7: 92
+                     8: 96
+                     9: 100
+                    10: 104
+                    11: 108
+               default: 112
+          }
+      72: invokestatic  #237                // Method getEventState:()Ljava/util/HashMap;
+      75: areturn
+      76: invokestatic  #238                // Method getRoomState:()Ljava/util/HashMap;
+      79: areturn
+      80: invokestatic  #239                // Method getCardRewardState:()Ljava/util/HashMap;
+      83: areturn
+      84: invokestatic  #240                // Method getCombatRewardState:()Ljava/util/HashMap;
+      87: areturn
+      88: invokestatic  #241                // Method getMapScreenState:()Ljava/util/HashMap;
+      91: areturn
+      92: invokestatic  #242                // Method getBossRewardState:()Ljava/util/HashMap;
+      95: areturn
+      96: invokestatic  #243                // Method getShopScreenState:()Ljava/util/HashMap;
+      99: areturn
+     100: invokestatic  #244                // Method getGridState:()Ljava/util/HashMap;
+     103: areturn
+     104: invokestatic  #245                // Method getHandSelectState:()Ljava/util/HashMap;
+     107: areturn
+     108: invokestatic  #246                // Method getGameOverState:()Ljava/util/HashMap;
+     111: areturn
+     112: new           #2                  // class java/util/HashMap
+     115: dup
+     116: invokespecial #3                  // Method java/util/HashMap."<init>":()V
+     119: areturn
+
+  private static java.util.HashMap<java.lang.String, java.lang.Object> getCombatState();
+    Code:
+       0: new           #2                  // class java/util/HashMap
+       3: dup
+       4: invokespecial #3                  // Method java/util/HashMap."<init>":()V
+       7: astore_0
+       8: new           #58                 // class java/util/ArrayList
+      11: dup
+      12: invokespecial #59                 // Method java/util/ArrayList."<init>":()V
+      15: astore_1
+      16: invokestatic  #25                 // Method com/megacrit/cardcrawl/dungeons/AbstractDungeon.getCurrRoom:()Lcom/megacrit/cardcrawl/rooms/AbstractRoom;
+      19: getfield      #247                // Field com/megacrit/cardcrawl/rooms/AbstractRoom.monsters:Lcom/megacrit/cardcrawl/monsters/MonsterGroup;
+      22: getfield      #248                // Field com/megacrit/cardcrawl/monsters/MonsterGroup.monsters:Ljava/util/ArrayList;
+      25: invokevirtual #61                 // Method java/util/ArrayList.iterator:()Ljava/util/Iterator;
+      28: astore_2
+      29: aload_2
+      30: invokeinterface #62,  1           // InterfaceMethod java/util/Iterator.hasNext:()Z
+      35: ifeq          60
+      38: aload_2
+      39: invokeinterface #63,  1           // InterfaceMethod java/util/Iterator.next:()Ljava/lang/Object;
+      44: checkcast     #249                // class com/megacrit/cardcrawl/monsters/AbstractMonster
+      47: astore_3
+      48: aload_1
+      49: aload_3
+      50: invokestatic  #250                // Method convertMonsterToJson:(Lcom/megacrit/cardcrawl/monsters/AbstractMonster;)Ljava/util/HashMap;
+      53: invokevirtual #66                 // Method java/util/ArrayList.add:(Ljava/lang/Object;)Z
+      56: pop
+      57: goto          29
+      60: aload_0
+      61: ldc           #251                // String monsters
+      63: aload_1
+      64: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      67: pop
+      68: new           #58                 // class java/util/ArrayList
+      71: dup
+      72: invokespecial #59                 // Method java/util/ArrayList."<init>":()V
+      75: astore_2
+      76: getstatic     #38                 // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.player:Lcom/megacrit/cardcrawl/characters/AbstractPlayer;
+      79: getfield      #252                // Field com/megacrit/cardcrawl/characters/AbstractPlayer.drawPile:Lcom/megacrit/cardcrawl/cards/CardGroup;
+      82: getfield      #69                 // Field com/megacrit/cardcrawl/cards/CardGroup.group:Ljava/util/ArrayList;
+      85: invokevirtual #61                 // Method java/util/ArrayList.iterator:()Ljava/util/Iterator;
+      88: astore_3
+      89: aload_3
+      90: invokeinterface #62,  1           // InterfaceMethod java/util/Iterator.hasNext:()Z
+      95: ifeq          122
+      98: aload_3
+      99: invokeinterface #63,  1           // InterfaceMethod java/util/Iterator.next:()Ljava/lang/Object;
+     104: checkcast     #70                 // class com/megacrit/cardcrawl/cards/AbstractCard
+     107: astore        4
+     109: aload_2
+     110: aload         4
+     112: invokestatic  #71                 // Method convertCardToJson:(Lcom/megacrit/cardcrawl/cards/AbstractCard;)Ljava/util/HashMap;
+     115: invokevirtual #66                 // Method java/util/ArrayList.add:(Ljava/lang/Object;)Z
+     118: pop
+     119: goto          89
+     122: new           #58                 // class java/util/ArrayList
+     125: dup
+     126: invokespecial #59                 // Method java/util/ArrayList."<init>":()V
+     129: astore_3
+     130: getstatic     #38                 // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.player:Lcom/megacrit/cardcrawl/characters/AbstractPlayer;
+     133: getfield      #253                // Field com/megacrit/cardcrawl/characters/AbstractPlayer.discardPile:Lcom/megacrit/cardcrawl/cards/CardGroup;
+     136: getfield      #69                 // Field com/megacrit/cardcrawl/cards/CardGroup.group:Ljava/util/ArrayList;
+     139: invokevirtual #61                 // Method java/util/ArrayList.iterator:()Ljava/util/Iterator;
+     142: astore        4
+     144: aload         4
+     146: invokeinterface #62,  1           // InterfaceMethod java/util/Iterator.hasNext:()Z
+     151: ifeq          179
+     154: aload         4
+     156: invokeinterface #63,  1           // InterfaceMethod java/util/Iterator.next:()Ljava/lang/Object;
+     161: checkcast     #70                 // class com/megacrit/cardcrawl/cards/AbstractCard
+     164: astore        5
+     166: aload_3
+     167: aload         5
+     169: invokestatic  #71                 // Method convertCardToJson:(Lcom/megacrit/cardcrawl/cards/AbstractCard;)Ljava/util/HashMap;
+     172: invokevirtual #66                 // Method java/util/ArrayList.add:(Ljava/lang/Object;)Z
+     175: pop
+     176: goto          144
+     179: new           #58                 // class java/util/ArrayList
+     182: dup
+     183: invokespecial #59                 // Method java/util/ArrayList."<init>":()V
+     186: astore        4
+     188: getstatic     #38                 // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.player:Lcom/megacrit/cardcrawl/characters/AbstractPlayer;
+     191: getfield      #254                // Field com/megacrit/cardcrawl/characters/AbstractPlayer.exhaustPile:Lcom/megacrit/cardcrawl/cards/CardGroup;
+     194: getfield      #69                 // Field com/megacrit/cardcrawl/cards/CardGroup.group:Ljava/util/ArrayList;
+     197: invokevirtual #61                 // Method java/util/ArrayList.iterator:()Ljava/util/Iterator;
+     200: astore        5
+     202: aload         5
+     204: invokeinterface #62,  1           // InterfaceMethod java/util/Iterator.hasNext:()Z
+     209: ifeq          238
+     212: aload         5
+     214: invokeinterface #63,  1           // InterfaceMethod java/util/Iterator.next:()Ljava/lang/Object;
+     219: checkcast     #70                 // class com/megacrit/cardcrawl/cards/AbstractCard
+     222: astore        6
+     224: aload         4
+     226: aload         6
+     228: invokestatic  #71                 // Method convertCardToJson:(Lcom/megacrit/cardcrawl/cards/AbstractCard;)Ljava/util/HashMap;
+     231: invokevirtual #66                 // Method java/util/ArrayList.add:(Ljava/lang/Object;)Z
+     234: pop
+     235: goto          202
+     238: new           #58                 // class java/util/ArrayList
+     241: dup
+     242: invokespecial #59                 // Method java/util/ArrayList."<init>":()V
+     245: astore        5
+     247: getstatic     #38                 // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.player:Lcom/megacrit/cardcrawl/characters/AbstractPlayer;
+     250: getfield      #218                // Field com/megacrit/cardcrawl/characters/AbstractPlayer.hand:Lcom/megacrit/cardcrawl/cards/CardGroup;
+     253: getfield      #69                 // Field com/megacrit/cardcrawl/cards/CardGroup.group:Ljava/util/ArrayList;
+     256: invokevirtual #61                 // Method java/util/ArrayList.iterator:()Ljava/util/Iterator;
+     259: astore        6
+     261: aload         6
+     263: invokeinterface #62,  1           // InterfaceMethod java/util/Iterator.hasNext:()Z
+     268: ifeq          297
+     271: aload         6
+     273: invokeinterface #63,  1           // InterfaceMethod java/util/Iterator.next:()Ljava/lang/Object;
+     278: checkcast     #70                 // class com/megacrit/cardcrawl/cards/AbstractCard
+     281: astore        7
+     283: aload         5
+     285: aload         7
+     287: invokestatic  #71                 // Method convertCardToJson:(Lcom/megacrit/cardcrawl/cards/AbstractCard;)Ljava/util/HashMap;
+     290: invokevirtual #66                 // Method java/util/ArrayList.add:(Ljava/lang/Object;)Z
+     293: pop
+     294: goto          261
+     297: new           #58                 // class java/util/ArrayList
+     300: dup
+     301: invokespecial #59                 // Method java/util/ArrayList."<init>":()V
+     304: astore        6
+     306: getstatic     #38                 // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.player:Lcom/megacrit/cardcrawl/characters/AbstractPlayer;
+     309: getfield      #255                // Field com/megacrit/cardcrawl/characters/AbstractPlayer.limbo:Lcom/megacrit/cardcrawl/cards/CardGroup;
+     312: getfield      #69                 // Field com/megacrit/cardcrawl/cards/CardGroup.group:Ljava/util/ArrayList;
+     315: invokevirtual #61                 // Method java/util/ArrayList.iterator:()Ljava/util/Iterator;
+     318: astore        7
+     320: aload         7
+     322: invokeinterface #62,  1           // InterfaceMethod java/util/Iterator.hasNext:()Z
+     327: ifeq          356
+     330: aload         7
+     332: invokeinterface #63,  1           // InterfaceMethod java/util/Iterator.next:()Ljava/lang/Object;
+     337: checkcast     #70                 // class com/megacrit/cardcrawl/cards/AbstractCard
+     340: astore        8
+     342: aload         6
+     344: aload         8
+     346: invokestatic  #71                 // Method convertCardToJson:(Lcom/megacrit/cardcrawl/cards/AbstractCard;)Ljava/util/HashMap;
+     349: invokevirtual #66                 // Method java/util/ArrayList.add:(Ljava/lang/Object;)Z
+     352: pop
+     353: goto          320
+     356: aload_0
+     357: ldc_w         #256                // String draw_pile
+     360: aload_2
+     361: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     364: pop
+     365: aload_0
+     366: ldc_w         #257                // String discard_pile
+     369: aload_3
+     370: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     373: pop
+     374: aload_0
+     375: ldc_w         #258                // String exhaust_pile
+     378: aload         4
+     380: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     383: pop
+     384: aload_0
+     385: ldc           #219                // String hand
+     387: aload         5
+     389: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     392: pop
+     393: aload_0
+     394: ldc_w         #259                // String limbo
+     397: aload         6
+     399: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     402: pop
+     403: getstatic     #38                 // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.player:Lcom/megacrit/cardcrawl/characters/AbstractPlayer;
+     406: getfield      #260                // Field com/megacrit/cardcrawl/characters/AbstractPlayer.cardInUse:Lcom/megacrit/cardcrawl/cards/AbstractCard;
+     409: ifnull        429
+     412: aload_0
+     413: ldc_w         #261                // String card_in_play
+     416: getstatic     #38                 // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.player:Lcom/megacrit/cardcrawl/characters/AbstractPlayer;
+     419: getfield      #260                // Field com/megacrit/cardcrawl/characters/AbstractPlayer.cardInUse:Lcom/megacrit/cardcrawl/cards/AbstractCard;
+     422: invokestatic  #71                 // Method convertCardToJson:(Lcom/megacrit/cardcrawl/cards/AbstractCard;)Ljava/util/HashMap;
+     425: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     428: pop
+     429: aload_0
+     430: ldc_w         #262                // String player
+     433: getstatic     #38                 // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.player:Lcom/megacrit/cardcrawl/characters/AbstractPlayer;
+     436: invokestatic  #263                // Method convertPlayerToJson:(Lcom/megacrit/cardcrawl/characters/AbstractPlayer;)Ljava/util/HashMap;
+     439: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     442: pop
+     443: aload_0
+     444: ldc_w         #264                // String turn
+     447: getstatic     #265                // Field com/megacrit/cardcrawl/actions/GameActionManager.turn:I
+     450: invokestatic  #40                 // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;
+     453: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     456: pop
+     457: iconst_0
+     458: istore        7
+     460: getstatic     #29                 // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.actionManager:Lcom/megacrit/cardcrawl/actions/GameActionManager;
+     463: ifnull        498
+     466: getstatic     #29                 // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.actionManager:Lcom/megacrit/cardcrawl/actions/GameActionManager;
+     469: ldc_w         #266                // class com/megacrit/cardcrawl/actions/GameActionManager
+     472: ldc_w         #267                // String cardsPlayedThisTurn
+     475: invokestatic  #200                // Method basemod/ReflectionHacks.getPrivate:(Ljava/lang/Object;Ljava/lang/Class;Ljava/lang/String;)Ljava/lang/Object;
+     478: astore        8
+     480: aload         8
+     482: instanceof    #58                 // class java/util/ArrayList
+     485: ifeq          498
+     488: aload         8
+     490: checkcast     #58                 // class java/util/ArrayList
+     493: invokevirtual #268                // Method java/util/ArrayList.size:()I
+     496: istore        7
+     498: goto          506
+     501: astore        8
+     503: iconst_0
+     504: istore        7
+     506: aload_0
+     507: ldc_w         #270                // String cards_played_this_turn
+     510: iload         7
+     512: invokestatic  #40                 // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;
+     515: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     518: pop
+     519: aload_0
+     520: ldc_w         #271                // String cards_discarded_this_turn
+     523: getstatic     #272                // Field com/megacrit/cardcrawl/actions/GameActionManager.totalDiscardedThisTurn:I
+     526: invokestatic  #40                 // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;
+     529: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     532: pop
+     533: aload_0
+     534: ldc_w         #273                // String times_damaged
+     537: getstatic     #38                 // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.player:Lcom/megacrit/cardcrawl/characters/AbstractPlayer;
+     540: getfield      #274                // Field com/megacrit/cardcrawl/characters/AbstractPlayer.damagedThisCombat:I
+     543: invokestatic  #40                 // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;
+     546: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     549: pop
+     550: aload_0
+     551: areturn
+    Exception table:
+       from    to  target type
+         460   498   501   Class java/lang/Exception
+
+  private static java.util.ArrayList<java.lang.Object> convertMapToJson();
+    Code:
+       0: getstatic     #275                // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.map:Ljava/util/ArrayList;
+       3: astore_0
+       4: new           #58                 // class java/util/ArrayList
+       7: dup
+       8: invokespecial #59                 // Method java/util/ArrayList."<init>":()V
+      11: astore_1
+      12: aload_0
+      13: invokevirtual #61                 // Method java/util/ArrayList.iterator:()Ljava/util/Iterator;
+      16: astore_2
+      17: aload_2
+      18: invokeinterface #62,  1           // InterfaceMethod java/util/Iterator.hasNext:()Z
+      23: ifeq          234
+      26: aload_2
+      27: invokeinterface #63,  1           // InterfaceMethod java/util/Iterator.next:()Ljava/lang/Object;
+      32: checkcast     #58                 // class java/util/ArrayList
+      35: astore_3
+      36: aload_3
+      37: invokevirtual #61                 // Method java/util/ArrayList.iterator:()Ljava/util/Iterator;
+      40: astore        4
+      42: aload         4
+      44: invokeinterface #62,  1           // InterfaceMethod java/util/Iterator.hasNext:()Z
+      49: ifeq          231
+      52: aload         4
+      54: invokeinterface #63,  1           // InterfaceMethod java/util/Iterator.next:()Ljava/lang/Object;
+      59: checkcast     #171                // class com/megacrit/cardcrawl/map/MapRoomNode
+      62: astore        5
+      64: aload         5
+      66: invokevirtual #276                // Method com/megacrit/cardcrawl/map/MapRoomNode.hasEdges:()Z
+      69: ifeq          228
+      72: aload         5
+      74: invokestatic  #169                // Method convertMapRoomNodeToJson:(Lcom/megacrit/cardcrawl/map/MapRoomNode;)Ljava/util/HashMap;
+      77: astore        6
+      79: new           #58                 // class java/util/ArrayList
+      82: dup
+      83: invokespecial #59                 // Method java/util/ArrayList."<init>":()V
+      86: astore        7
+      88: new           #58                 // class java/util/ArrayList
+      91: dup
+      92: invokespecial #59                 // Method java/util/ArrayList."<init>":()V
+      95: astore        8
+      97: aload         5
+      99: invokevirtual #277                // Method com/megacrit/cardcrawl/map/MapRoomNode.getEdges:()Ljava/util/ArrayList;
+     102: invokevirtual #61                 // Method java/util/ArrayList.iterator:()Ljava/util/Iterator;
+     105: astore        9
+     107: aload         9
+     109: invokeinterface #62,  1           // InterfaceMethod java/util/Iterator.hasNext:()Z
+     114: ifeq          199
+     117: aload         9
+     119: invokeinterface #63,  1           // InterfaceMethod java/util/Iterator.next:()Ljava/lang/Object;
+     124: checkcast     #278                // class com/megacrit/cardcrawl/map/MapEdge
+     127: astore        10
+     129: aload         10
+     131: getfield      #279                // Field com/megacrit/cardcrawl/map/MapEdge.srcX:I
+     134: aload         5
+     136: getfield      #280                // Field com/megacrit/cardcrawl/map/MapRoomNode.x:I
+     139: if_icmpne     177
+     142: aload         10
+     144: getfield      #281                // Field com/megacrit/cardcrawl/map/MapEdge.srcY:I
+     147: aload         5
+     149: getfield      #282                // Field com/megacrit/cardcrawl/map/MapRoomNode.y:I
+     152: if_icmpne     177
+     155: aload         7
+     157: aload         10
+     159: getfield      #283                // Field com/megacrit/cardcrawl/map/MapEdge.dstX:I
+     162: aload         10
+     164: getfield      #284                // Field com/megacrit/cardcrawl/map/MapEdge.dstY:I
+     167: invokestatic  #285                // Method convertCoordinatesToJson:(II)Ljava/util/HashMap;
+     170: invokevirtual #66                 // Method java/util/ArrayList.add:(Ljava/lang/Object;)Z
+     173: pop
+     174: goto          196
+     177: aload         8
+     179: aload         10
+     181: getfield      #279                // Field com/megacrit/cardcrawl/map/MapEdge.srcX:I
+     184: aload         10
+     186: getfield      #281                // Field com/megacrit/cardcrawl/map/MapEdge.srcY:I
+     189: invokestatic  #285                // Method convertCoordinatesToJson:(II)Ljava/util/HashMap;
+     192: invokevirtual #66                 // Method java/util/ArrayList.add:(Ljava/lang/Object;)Z
+     195: pop
+     196: goto          107
+     199: aload         6
+     201: ldc_w         #286                // String parents
+     204: aload         8
+     206: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     209: pop
+     210: aload         6
+     212: ldc_w         #287                // String children
+     215: aload         7
+     217: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     220: pop
+     221: aload_1
+     222: aload         6
+     224: invokevirtual #66                 // Method java/util/ArrayList.add:(Ljava/lang/Object;)Z
+     227: pop
+     228: goto          42
+     231: goto          17
+     234: aload_1
+     235: areturn
+
+  private static java.util.HashMap<java.lang.String, java.lang.Object> convertCoordinatesToJson(int, int);
+    Code:
+       0: new           #2                  // class java/util/HashMap
+       3: dup
+       4: invokespecial #3                  // Method java/util/HashMap."<init>":()V
+       7: astore_2
+       8: aload_2
+       9: ldc_w         #288                // String x
+      12: iload_0
+      13: invokestatic  #40                 // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;
+      16: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      19: pop
+      20: aload_2
+      21: ldc_w         #289                // String y
+      24: iload_1
+      25: invokestatic  #40                 // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;
+      28: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      31: pop
+      32: aload_2
+      33: areturn
+
+  private static java.util.HashMap<java.lang.String, java.lang.Object> convertMapRoomNodeToJson(com.megacrit.cardcrawl.map.MapRoomNode);
+    Code:
+       0: aload_0
+       1: getfield      #280                // Field com/megacrit/cardcrawl/map/MapRoomNode.x:I
+       4: aload_0
+       5: getfield      #282                // Field com/megacrit/cardcrawl/map/MapRoomNode.y:I
+       8: invokestatic  #285                // Method convertCoordinatesToJson:(II)Ljava/util/HashMap;
+      11: astore_1
+      12: aload_1
+      13: ldc_w         #290                // String symbol
+      16: aload_0
+      17: iconst_1
+      18: invokestatic  #9                  // Method java/lang/Boolean.valueOf:(Z)Ljava/lang/Boolean;
+      21: invokevirtual #291                // Method com/megacrit/cardcrawl/map/MapRoomNode.getRoomSymbol:(Ljava/lang/Boolean;)Ljava/lang/String;
+      24: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      27: pop
+      28: aload_1
+      29: areturn
+
+  private static java.util.HashMap<java.lang.String, java.lang.Object> convertCardToJson(com.megacrit.cardcrawl.cards.AbstractCard);
+    Code:
+       0: new           #2                  // class java/util/HashMap
+       3: dup
+       4: invokespecial #3                  // Method java/util/HashMap."<init>":()V
+       7: astore_1
+       8: aload_1
+       9: ldc_w         #292                // String name
+      12: aload_0
+      13: getfield      #293                // Field com/megacrit/cardcrawl/cards/AbstractCard.name:Ljava/lang/String;
+      16: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      19: pop
+      20: aload_1
+      21: ldc_w         #294                // String uuid
+      24: aload_0
+      25: getfield      #295                // Field com/megacrit/cardcrawl/cards/AbstractCard.uuid:Ljava/util/UUID;
+      28: invokevirtual #296                // Method java/util/UUID.toString:()Ljava/lang/String;
+      31: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      34: pop
+      35: aload_0
+      36: getfield      #297                // Field com/megacrit/cardcrawl/cards/AbstractCard.misc:I
+      39: ifeq          57
+      42: aload_1
+      43: ldc_w         #298                // String misc
+      46: aload_0
+      47: getfield      #297                // Field com/megacrit/cardcrawl/cards/AbstractCard.misc:I
+      50: invokestatic  #40                 // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;
+      53: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      56: pop
+      57: invokestatic  #299                // Method com/megacrit/cardcrawl/dungeons/AbstractDungeon.getMonsters:()Lcom/megacrit/cardcrawl/monsters/MonsterGroup;
+      60: ifnull        82
+      63: aload_1
+      64: ldc_w         #300                // String is_playable
+      67: aload_0
+      68: getstatic     #38                 // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.player:Lcom/megacrit/cardcrawl/characters/AbstractPlayer;
+      71: aconst_null
+      72: invokevirtual #301                // Method com/megacrit/cardcrawl/cards/AbstractCard.canUse:(Lcom/megacrit/cardcrawl/characters/AbstractPlayer;Lcom/megacrit/cardcrawl/monsters/AbstractMonster;)Z
+      75: invokestatic  #9                  // Method java/lang/Boolean.valueOf:(Z)Ljava/lang/Boolean;
+      78: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      81: pop
+      82: aload_1
+      83: ldc_w         #302                // String cost
+      86: aload_0
+      87: getfield      #303                // Field com/megacrit/cardcrawl/cards/AbstractCard.costForTurn:I
+      90: invokestatic  #40                 // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;
+      93: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      96: pop
+      97: aload_1
+      98: ldc_w         #304                // String upgrades
+     101: aload_0
+     102: getfield      #305                // Field com/megacrit/cardcrawl/cards/AbstractCard.timesUpgraded:I
+     105: invokestatic  #40                 // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;
+     108: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     111: pop
+     112: aload_1
+     113: ldc_w         #306                // String id
+     116: aload_0
+     117: getfield      #307                // Field com/megacrit/cardcrawl/cards/AbstractCard.cardID:Ljava/lang/String;
+     120: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     123: pop
+     124: aload_1
+     125: ldc_w         #308                // String type
+     128: aload_0
+     129: getfield      #309                // Field com/megacrit/cardcrawl/cards/AbstractCard.type:Lcom/megacrit/cardcrawl/cards/AbstractCard$CardType;
+     132: invokevirtual #310                // Method com/megacrit/cardcrawl/cards/AbstractCard$CardType.name:()Ljava/lang/String;
+     135: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     138: pop
+     139: aload_1
+     140: ldc_w         #311                // String rarity
+     143: aload_0
+     144: getfield      #312                // Field com/megacrit/cardcrawl/cards/AbstractCard.rarity:Lcom/megacrit/cardcrawl/cards/AbstractCard$CardRarity;
+     147: invokevirtual #313                // Method com/megacrit/cardcrawl/cards/AbstractCard$CardRarity.name:()Ljava/lang/String;
+     150: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     153: pop
+     154: aload_1
+     155: ldc_w         #314                // String has_target
+     158: aload_0
+     159: getfield      #315                // Field com/megacrit/cardcrawl/cards/AbstractCard.target:Lcom/megacrit/cardcrawl/cards/AbstractCard$CardTarget;
+     162: getstatic     #316                // Field com/megacrit/cardcrawl/cards/AbstractCard$CardTarget.SELF_AND_ENEMY:Lcom/megacrit/cardcrawl/cards/AbstractCard$CardTarget;
+     165: if_acmpeq     178
+     168: aload_0
+     169: getfield      #315                // Field com/megacrit/cardcrawl/cards/AbstractCard.target:Lcom/megacrit/cardcrawl/cards/AbstractCard$CardTarget;
+     172: getstatic     #317                // Field com/megacrit/cardcrawl/cards/AbstractCard$CardTarget.ENEMY:Lcom/megacrit/cardcrawl/cards/AbstractCard$CardTarget;
+     175: if_acmpne     182
+     178: iconst_1
+     179: goto          183
+     182: iconst_0
+     183: invokestatic  #9                  // Method java/lang/Boolean.valueOf:(Z)Ljava/lang/Boolean;
+     186: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     189: pop
+     190: aload_1
+     191: ldc_w         #318                // String exhausts
+     194: aload_0
+     195: getfield      #319                // Field com/megacrit/cardcrawl/cards/AbstractCard.exhaust:Z
+     198: invokestatic  #9                  // Method java/lang/Boolean.valueOf:(Z)Ljava/lang/Boolean;
+     201: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     204: pop
+     205: aload_1
+     206: ldc_w         #320                // String ethereal
+     209: aload_0
+     210: getfield      #321                // Field com/megacrit/cardcrawl/cards/AbstractCard.isEthereal:Z
+     213: invokestatic  #9                  // Method java/lang/Boolean.valueOf:(Z)Ljava/lang/Boolean;
+     216: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     219: pop
+     220: aload_1
+     221: areturn
+
+  private static java.util.HashMap<java.lang.String, java.lang.Object> convertMonsterToJson(com.megacrit.cardcrawl.monsters.AbstractMonster);
+    Code:
+       0: new           #2                  // class java/util/HashMap
+       3: dup
+       4: invokespecial #3                  // Method java/util/HashMap."<init>":()V
+       7: astore_1
+       8: aload_1
+       9: ldc_w         #306                // String id
+      12: aload_0
+      13: getfield      #322                // Field com/megacrit/cardcrawl/monsters/AbstractMonster.id:Ljava/lang/String;
+      16: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      19: pop
+      20: aload_1
+      21: ldc_w         #292                // String name
+      24: aload_0
+      25: getfield      #323                // Field com/megacrit/cardcrawl/monsters/AbstractMonster.name:Ljava/lang/String;
+      28: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      31: pop
+      32: aload_1
+      33: ldc           #37                 // String current_hp
+      35: aload_0
+      36: getfield      #324                // Field com/megacrit/cardcrawl/monsters/AbstractMonster.currentHealth:I
+      39: invokestatic  #40                 // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;
+      42: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      45: pop
+      46: aload_1
+      47: ldc           #41                 // String max_hp
+      49: aload_0
+      50: getfield      #325                // Field com/megacrit/cardcrawl/monsters/AbstractMonster.maxHealth:I
+      53: invokestatic  #40                 // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;
+      56: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      59: pop
+      60: getstatic     #38                 // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.player:Lcom/megacrit/cardcrawl/characters/AbstractPlayer;
+      63: ldc_w         #327                // String Runic Dome
+      66: invokevirtual #328                // Method com/megacrit/cardcrawl/characters/AbstractPlayer.hasRelic:(Ljava/lang/String;)Z
+      69: ifeq          86
+      72: aload_1
+      73: ldc_w         #329                // String intent
+      76: getstatic     #330                // Field com/megacrit/cardcrawl/monsters/AbstractMonster$Intent.NONE:Lcom/megacrit/cardcrawl/monsters/AbstractMonster$Intent;
+      79: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      82: pop
+      83: goto          230
+      86: aload_1
+      87: ldc_w         #329                // String intent
+      90: aload_0
+      91: getfield      #331                // Field com/megacrit/cardcrawl/monsters/AbstractMonster.intent:Lcom/megacrit/cardcrawl/monsters/AbstractMonster$Intent;
+      94: invokevirtual #332                // Method com/megacrit/cardcrawl/monsters/AbstractMonster$Intent.name:()Ljava/lang/String;
+      97: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     100: pop
+     101: aload_0
+     102: ldc           #249                // class com/megacrit/cardcrawl/monsters/AbstractMonster
+     104: ldc_w         #333                // String move
+     107: invokestatic  #200                // Method basemod/ReflectionHacks.getPrivate:(Ljava/lang/Object;Ljava/lang/Class;Ljava/lang/String;)Ljava/lang/Object;
+     110: checkcast     #334                // class com/megacrit/cardcrawl/monsters/EnemyMoveInfo
+     113: astore_2
+     114: aload_2
+     115: ifnull        230
+     118: aload_1
+     119: ldc_w         #335                // String move_id
+     122: aload_2
+     123: getfield      #336                // Field com/megacrit/cardcrawl/monsters/EnemyMoveInfo.nextMove:B
+     126: invokestatic  #337                // Method java/lang/Byte.valueOf:(B)Ljava/lang/Byte;
+     129: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     132: pop
+     133: aload_1
+     134: ldc_w         #338                // String move_base_damage
+     137: aload_2
+     138: getfield      #339                // Field com/megacrit/cardcrawl/monsters/EnemyMoveInfo.baseDamage:I
+     141: invokestatic  #40                 // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;
+     144: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     147: pop
+     148: aload_0
+     149: ldc           #249                // class com/megacrit/cardcrawl/monsters/AbstractMonster
+     151: ldc_w         #340                // String intentDmg
+     154: invokestatic  #200                // Method basemod/ReflectionHacks.getPrivate:(Ljava/lang/Object;Ljava/lang/Class;Ljava/lang/String;)Ljava/lang/Object;
+     157: checkcast     #201                // class java/lang/Integer
+     160: invokevirtual #202                // Method java/lang/Integer.intValue:()I
+     163: istore_3
+     164: aload_2
+     165: getfield      #339                // Field com/megacrit/cardcrawl/monsters/EnemyMoveInfo.baseDamage:I
+     168: ifle          186
+     171: aload_1
+     172: ldc_w         #341                // String move_adjusted_damage
+     175: iload_3
+     176: invokestatic  #40                 // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;
+     179: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     182: pop
+     183: goto          201
+     186: aload_1
+     187: ldc_w         #341                // String move_adjusted_damage
+     190: aload_2
+     191: getfield      #339                // Field com/megacrit/cardcrawl/monsters/EnemyMoveInfo.baseDamage:I
+     194: invokestatic  #40                 // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;
+     197: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     200: pop
+     201: aload_2
+     202: getfield      #342                // Field com/megacrit/cardcrawl/monsters/EnemyMoveInfo.multiplier:I
+     205: istore        4
+     207: aload_2
+     208: getfield      #343                // Field com/megacrit/cardcrawl/monsters/EnemyMoveInfo.isMultiDamage:Z
+     211: ifne          217
+     214: iconst_1
+     215: istore        4
+     217: aload_1
+     218: ldc_w         #344                // String move_hits
+     221: iload         4
+     223: invokestatic  #40                 // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;
+     226: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     229: pop
+     230: aload_0
+     231: getfield      #345                // Field com/megacrit/cardcrawl/monsters/AbstractMonster.moveHistory:Ljava/util/ArrayList;
+     234: invokevirtual #268                // Method java/util/ArrayList.size:()I
+     237: iconst_2
+     238: if_icmplt     265
+     241: aload_1
+     242: ldc_w         #346                // String last_move_id
+     245: aload_0
+     246: getfield      #345                // Field com/megacrit/cardcrawl/monsters/AbstractMonster.moveHistory:Ljava/util/ArrayList;
+     249: aload_0
+     250: getfield      #345                // Field com/megacrit/cardcrawl/monsters/AbstractMonster.moveHistory:Ljava/util/ArrayList;
+     253: invokevirtual #268                // Method java/util/ArrayList.size:()I
+     256: iconst_2
+     257: isub
+     258: invokevirtual #347                // Method java/util/ArrayList.get:(I)Ljava/lang/Object;
+     261: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     264: pop
+     265: aload_0
+     266: getfield      #345                // Field com/megacrit/cardcrawl/monsters/AbstractMonster.moveHistory:Ljava/util/ArrayList;
+     269: invokevirtual #268                // Method java/util/ArrayList.size:()I
+     272: iconst_3
+     273: if_icmplt     300
+     276: aload_1
+     277: ldc_w         #348                // String second_last_move_id
+     280: aload_0
+     281: getfield      #345                // Field com/megacrit/cardcrawl/monsters/AbstractMonster.moveHistory:Ljava/util/ArrayList;
+     284: aload_0
+     285: getfield      #345                // Field com/megacrit/cardcrawl/monsters/AbstractMonster.moveHistory:Ljava/util/ArrayList;
+     288: invokevirtual #268                // Method java/util/ArrayList.size:()I
+     291: iconst_3
+     292: isub
+     293: invokevirtual #347                // Method java/util/ArrayList.get:(I)Ljava/lang/Object;
+     296: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     299: pop
+     300: aload_1
+     301: ldc_w         #349                // String half_dead
+     304: aload_0
+     305: getfield      #350                // Field com/megacrit/cardcrawl/monsters/AbstractMonster.halfDead:Z
+     308: invokestatic  #9                  // Method java/lang/Boolean.valueOf:(Z)Ljava/lang/Boolean;
+     311: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     314: pop
+     315: aload_1
+     316: ldc_w         #351                // String is_gone
+     319: aload_0
+     320: invokevirtual #352                // Method com/megacrit/cardcrawl/monsters/AbstractMonster.isDeadOrEscaped:()Z
+     323: invokestatic  #9                  // Method java/lang/Boolean.valueOf:(Z)Ljava/lang/Boolean;
+     326: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     329: pop
+     330: aload_1
+     331: ldc_w         #353                // String block
+     334: aload_0
+     335: getfield      #354                // Field com/megacrit/cardcrawl/monsters/AbstractMonster.currentBlock:I
+     338: invokestatic  #40                 // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;
+     341: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     344: pop
+     345: aload_1
+     346: ldc_w         #355                // String powers
+     349: aload_0
+     350: invokestatic  #356                // Method convertCreaturePowersToJson:(Lcom/megacrit/cardcrawl/core/AbstractCreature;)Ljava/util/ArrayList;
+     353: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     356: pop
+     357: aload_1
+     358: areturn
+
+  private static java.util.HashMap<java.lang.String, java.lang.Object> convertPlayerToJson(com.megacrit.cardcrawl.characters.AbstractPlayer);
+    Code:
+       0: new           #2                  // class java/util/HashMap
+       3: dup
+       4: invokespecial #3                  // Method java/util/HashMap."<init>":()V
+       7: astore_1
+       8: aload_1
+       9: ldc           #41                 // String max_hp
+      11: aload_0
+      12: getfield      #42                 // Field com/megacrit/cardcrawl/characters/AbstractPlayer.maxHealth:I
+      15: invokestatic  #40                 // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;
+      18: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      21: pop
+      22: aload_1
+      23: ldc           #37                 // String current_hp
+      25: aload_0
+      26: getfield      #39                 // Field com/megacrit/cardcrawl/characters/AbstractPlayer.currentHealth:I
+      29: invokestatic  #40                 // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;
+      32: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      35: pop
+      36: aload_1
+      37: ldc_w         #355                // String powers
+      40: aload_0
+      41: invokestatic  #356                // Method convertCreaturePowersToJson:(Lcom/megacrit/cardcrawl/core/AbstractCreature;)Ljava/util/ArrayList;
+      44: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      47: pop
+      48: aload_1
+      49: ldc_w         #357                // String energy
+      52: getstatic     #358                // Field com/megacrit/cardcrawl/ui/panels/EnergyPanel.totalCount:I
+      55: invokestatic  #40                 // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;
+      58: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      61: pop
+      62: aload_1
+      63: ldc_w         #353                // String block
+      66: aload_0
+      67: getfield      #359                // Field com/megacrit/cardcrawl/characters/AbstractPlayer.currentBlock:I
+      70: invokestatic  #40                 // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;
+      73: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      76: pop
+      77: new           #58                 // class java/util/ArrayList
+      80: dup
+      81: invokespecial #59                 // Method java/util/ArrayList."<init>":()V
+      84: astore_2
+      85: aload_0
+      86: getfield      #360                // Field com/megacrit/cardcrawl/characters/AbstractPlayer.orbs:Ljava/util/ArrayList;
+      89: invokevirtual #61                 // Method java/util/ArrayList.iterator:()Ljava/util/Iterator;
+      92: astore_3
+      93: aload_3
+      94: invokeinterface #62,  1           // InterfaceMethod java/util/Iterator.hasNext:()Z
+      99: ifeq          126
+     102: aload_3
+     103: invokeinterface #63,  1           // InterfaceMethod java/util/Iterator.next:()Ljava/lang/Object;
+     108: checkcast     #361                // class com/megacrit/cardcrawl/orbs/AbstractOrb
+     111: astore        4
+     113: aload_2
+     114: aload         4
+     116: invokestatic  #362                // Method convertOrbToJson:(Lcom/megacrit/cardcrawl/orbs/AbstractOrb;)Ljava/util/HashMap;
+     119: invokevirtual #66                 // Method java/util/ArrayList.add:(Ljava/lang/Object;)Z
+     122: pop
+     123: goto          93
+     126: aload_1
+     127: ldc_w         #363                // String orbs
+     130: aload_2
+     131: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     134: pop
+     135: aload_1
+     136: areturn
+
+  private static java.lang.Object getFieldIfExists(java.lang.Object, java.lang.String);
+    Code:
+       0: aload_0
+       1: invokevirtual #34                 // Method java/lang/Object.getClass:()Ljava/lang/Class;
+       4: astore_2
+       5: aload_2
+       6: invokevirtual #364                // Method java/lang/Class.getDeclaredFields:()[Ljava/lang/reflect/Field;
+       9: astore_3
+      10: aload_3
+      11: arraylength
+      12: istore        4
+      14: iconst_0
+      15: istore        5
+      17: iload         5
+      19: iload         4
+      21: if_icmpge     70
+      24: aload_3
+      25: iload         5
+      27: aaload
+      28: astore        6
+      30: aload         6
+      32: invokevirtual #365                // Method java/lang/reflect/Field.getName:()Ljava/lang/String;
+      35: aload_1
+      36: invokevirtual #366                // Method java/lang/String.equals:(Ljava/lang/Object;)Z
+      39: ifeq          64
+      42: aload         6
+      44: iconst_1
+      45: invokevirtual #367                // Method java/lang/reflect/Field.setAccessible:(Z)V
+      48: aload         6
+      50: aload_0
+      51: invokevirtual #138                // Method java/lang/reflect/Field.get:(Ljava/lang/Object;)Ljava/lang/Object;
+      54: areturn
+      55: astore        7
+      57: aload         7
+      59: invokevirtual #368                // Method java/lang/IllegalAccessException.printStackTrace:()V
+      62: aconst_null
+      63: areturn
+      64: iinc          5, 1
+      67: goto          17
+      70: aconst_null
+      71: areturn
+    Exception table:
+       from    to  target type
+          42    54    55   Class java/lang/IllegalAccessException
+
+  private static java.util.ArrayList<java.lang.Object> convertCreaturePowersToJson(com.megacrit.cardcrawl.core.AbstractCreature);
+    Code:
+       0: new           #58                 // class java/util/ArrayList
+       3: dup
+       4: invokespecial #59                 // Method java/util/ArrayList."<init>":()V
+       7: astore_1
+       8: aload_0
+       9: getfield      #369                // Field com/megacrit/cardcrawl/core/AbstractCreature.powers:Ljava/util/ArrayList;
+      12: invokevirtual #61                 // Method java/util/ArrayList.iterator:()Ljava/util/Iterator;
+      15: astore_2
+      16: aload_2
+      17: invokeinterface #62,  1           // InterfaceMethod java/util/Iterator.hasNext:()Z
+      22: ifeq          357
+      25: aload_2
+      26: invokeinterface #63,  1           // InterfaceMethod java/util/Iterator.next:()Ljava/lang/Object;
+      31: checkcast     #370                // class com/megacrit/cardcrawl/powers/AbstractPower
+      34: astore_3
+      35: new           #2                  // class java/util/HashMap
+      38: dup
+      39: invokespecial #3                  // Method java/util/HashMap."<init>":()V
+      42: astore        4
+      44: aload         4
+      46: ldc_w         #306                // String id
+      49: aload_3
+      50: getfield      #371                // Field com/megacrit/cardcrawl/powers/AbstractPower.ID:Ljava/lang/String;
+      53: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      56: pop
+      57: aload         4
+      59: ldc_w         #292                // String name
+      62: aload_3
+      63: getfield      #372                // Field com/megacrit/cardcrawl/powers/AbstractPower.name:Ljava/lang/String;
+      66: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      69: pop
+      70: aload         4
+      72: ldc_w         #373                // String amount
+      75: aload_3
+      76: getfield      #374                // Field com/megacrit/cardcrawl/powers/AbstractPower.amount:I
+      79: invokestatic  #40                 // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;
+      82: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      85: pop
+      86: aload_3
+      87: ldc_w         #375                // String damage
+      90: invokestatic  #376                // Method getFieldIfExists:(Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/Object;
+      93: astore        5
+      95: aload         5
+      97: ifnull        120
+     100: aload         4
+     102: ldc_w         #375                // String damage
+     105: aload         5
+     107: checkcast     #201                // class java/lang/Integer
+     110: invokevirtual #202                // Method java/lang/Integer.intValue:()I
+     113: invokestatic  #40                 // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;
+     116: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     119: pop
+     120: aload_3
+     121: ldc_w         #377                // String card
+     124: invokestatic  #376                // Method getFieldIfExists:(Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/Object;
+     127: astore        6
+     129: aload         6
+     131: ifnull        151
+     134: aload         4
+     136: ldc_w         #377                // String card
+     139: aload         6
+     141: checkcast     #70                 // class com/megacrit/cardcrawl/cards/AbstractCard
+     144: invokestatic  #71                 // Method convertCardToJson:(Lcom/megacrit/cardcrawl/cards/AbstractCard;)Ljava/util/HashMap;
+     147: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     150: pop
+     151: iconst_5
+     152: anewarray     #129                // class java/lang/String
+     155: dup
+     156: iconst_0
+     157: ldc_w         #378                // String basePower
+     160: aastore
+     161: dup
+     162: iconst_1
+     163: ldc_w         #379                // String maxAmt
+     166: aastore
+     167: dup
+     168: iconst_2
+     169: ldc_w         #380                // String storedAmount
+     172: aastore
+     173: dup
+     174: iconst_3
+     175: ldc_w         #381                // String hpLoss
+     178: aastore
+     179: dup
+     180: iconst_4
+     181: ldc_w         #382                // String cardsDoubledThisTurn
+     184: aastore
+     185: astore        7
+     187: aconst_null
+     188: astore        8
+     190: aload         7
+     192: astore        9
+     194: aload         9
+     196: arraylength
+     197: istore        10
+     199: iconst_0
+     200: istore        11
+     202: iload         11
+     204: iload         10
+     206: if_icmpge     258
+     209: aload         9
+     211: iload         11
+     213: aaload
+     214: astore        12
+     216: aload_3
+     217: aload         12
+     219: invokestatic  #376                // Method getFieldIfExists:(Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/Object;
+     222: astore        8
+     224: aload         8
+     226: ifnull        252
+     229: aload         4
+     231: ldc_w         #298                // String misc
+     234: aload         8
+     236: checkcast     #201                // class java/lang/Integer
+     239: invokevirtual #202                // Method java/lang/Integer.intValue:()I
+     242: invokestatic  #40                 // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;
+     245: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     248: pop
+     249: goto          258
+     252: iinc          11, 1
+     255: goto          202
+     258: iconst_2
+     259: anewarray     #129                // class java/lang/String
+     262: dup
+     263: iconst_0
+     264: ldc_w         #383                // String justApplied
+     267: aastore
+     268: dup
+     269: iconst_1
+     270: ldc_w         #384                // String skipFirst
+     273: aastore
+     274: astore        9
+     276: aconst_null
+     277: astore        10
+     279: aload         9
+     281: astore        11
+     283: aload         11
+     285: arraylength
+     286: istore        12
+     288: iconst_0
+     289: istore        13
+     291: iload         13
+     293: iload         12
+     295: if_icmpge     347
+     298: aload         11
+     300: iload         13
+     302: aaload
+     303: astore        14
+     305: aload_3
+     306: aload         14
+     308: invokestatic  #376                // Method getFieldIfExists:(Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/Object;
+     311: astore        10
+     313: aload         10
+     315: ifnull        341
+     318: aload         4
+     320: ldc_w         #385                // String just_applied
+     323: aload         10
+     325: checkcast     #204                // class java/lang/Boolean
+     328: invokevirtual #205                // Method java/lang/Boolean.booleanValue:()Z
+     331: invokestatic  #9                  // Method java/lang/Boolean.valueOf:(Z)Ljava/lang/Boolean;
+     334: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+     337: pop
+     338: goto          347
+     341: iinc          13, 1
+     344: goto          291
+     347: aload_1
+     348: aload         4
+     350: invokevirtual #66                 // Method java/util/ArrayList.add:(Ljava/lang/Object;)Z
+     353: pop
+     354: goto          16
+     357: aload_1
+     358: areturn
+
+  private static java.util.HashMap<java.lang.String, java.lang.Object> convertRelicToJson(com.megacrit.cardcrawl.relics.AbstractRelic);
+    Code:
+       0: new           #2                  // class java/util/HashMap
+       3: dup
+       4: invokespecial #3                  // Method java/util/HashMap."<init>":()V
+       7: astore_1
+       8: aload_0
+       9: ifnonnull     14
+      12: aload_1
+      13: areturn
+      14: aload_1
+      15: ldc_w         #306                // String id
+      18: aload_0
+      19: getfield      #386                // Field com/megacrit/cardcrawl/relics/AbstractRelic.relicId:Ljava/lang/String;
+      22: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      25: pop
+      26: aload_1
+      27: ldc_w         #292                // String name
+      30: aload_0
+      31: getfield      #387                // Field com/megacrit/cardcrawl/relics/AbstractRelic.name:Ljava/lang/String;
+      34: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      37: pop
+      38: aload_1
+      39: ldc_w         #388                // String counter
+      42: aload_0
+      43: getfield      #389                // Field com/megacrit/cardcrawl/relics/AbstractRelic.counter:I
+      46: invokestatic  #40                 // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;
+      49: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      52: pop
+      53: aload_1
+      54: areturn
+
+  private static java.util.HashMap<java.lang.String, java.lang.Object> convertPotionToJson(com.megacrit.cardcrawl.potions.AbstractPotion);
+    Code:
+       0: new           #2                  // class java/util/HashMap
+       3: dup
+       4: invokespecial #3                  // Method java/util/HashMap."<init>":()V
+       7: astore_1
+       8: aload_1
+       9: ldc_w         #306                // String id
+      12: aload_0
+      13: getfield      #390                // Field com/megacrit/cardcrawl/potions/AbstractPotion.ID:Ljava/lang/String;
+      16: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      19: pop
+      20: aload_1
+      21: ldc_w         #292                // String name
+      24: aload_0
+      25: getfield      #391                // Field com/megacrit/cardcrawl/potions/AbstractPotion.name:Ljava/lang/String;
+      28: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      31: pop
+      32: aload_0
+      33: invokevirtual #392                // Method com/megacrit/cardcrawl/potions/AbstractPotion.canUse:()Z
+      36: istore_2
+      37: aload_0
+      38: invokevirtual #393                // Method com/megacrit/cardcrawl/potions/AbstractPotion.canDiscard:()Z
+      41: istore_3
+      42: aload_0
+      43: instanceof    #394                // class com/megacrit/cardcrawl/potions/PotionSlot
+      46: ifeq          53
+      49: iconst_0
+      50: dup
+      51: istore_2
+      52: istore_3
+      53: aload_1
+      54: ldc_w         #395                // String can_use
+      57: iload_2
+      58: invokestatic  #9                  // Method java/lang/Boolean.valueOf:(Z)Ljava/lang/Boolean;
+      61: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      64: pop
+      65: aload_1
+      66: ldc_w         #396                // String can_discard
+      69: iload_3
+      70: invokestatic  #9                  // Method java/lang/Boolean.valueOf:(Z)Ljava/lang/Boolean;
+      73: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      76: pop
+      77: aload_1
+      78: ldc_w         #397                // String requires_target
+      81: aload_0
+      82: getfield      #398                // Field com/megacrit/cardcrawl/potions/AbstractPotion.isThrown:Z
+      85: invokestatic  #9                  // Method java/lang/Boolean.valueOf:(Z)Ljava/lang/Boolean;
+      88: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      91: pop
+      92: aload_1
+      93: areturn
+
+  private static java.util.HashMap<java.lang.String, java.lang.Object> convertOrbToJson(com.megacrit.cardcrawl.orbs.AbstractOrb);
+    Code:
+       0: new           #2                  // class java/util/HashMap
+       3: dup
+       4: invokespecial #3                  // Method java/util/HashMap."<init>":()V
+       7: astore_1
+       8: aload_1
+       9: ldc_w         #306                // String id
+      12: aload_0
+      13: getfield      #399                // Field com/megacrit/cardcrawl/orbs/AbstractOrb.ID:Ljava/lang/String;
+      16: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      19: pop
+      20: aload_1
+      21: ldc_w         #292                // String name
+      24: aload_0
+      25: getfield      #400                // Field com/megacrit/cardcrawl/orbs/AbstractOrb.name:Ljava/lang/String;
+      28: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      31: pop
+      32: aload_1
+      33: ldc_w         #401                // String evoke_amount
+      36: aload_0
+      37: getfield      #402                // Field com/megacrit/cardcrawl/orbs/AbstractOrb.evokeAmount:I
+      40: invokestatic  #40                 // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;
+      43: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      46: pop
+      47: aload_1
+      48: ldc_w         #403                // String passive_amount
+      51: aload_0
+      52: getfield      #404                // Field com/megacrit/cardcrawl/orbs/AbstractOrb.passiveAmount:I
+      55: invokestatic  #40                 // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;
+      58: invokevirtual #6                  // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+      61: pop
+      62: aload_1
+      63: areturn
+}

@@ -1,0 +1,51 @@
+Compiled from "MediumChest.java"
+public class com.megacrit.cardcrawl.rewards.chests.MediumChest extends com.megacrit.cardcrawl.rewards.chests.AbstractChest {
+  public com.megacrit.cardcrawl.rewards.chests.MediumChest();
+    Code:
+       0: aload_0
+       1: invokespecial #1                  // Method com/megacrit/cardcrawl/rewards/chests/AbstractChest."<init>":()V
+       4: aload_0
+       5: getstatic     #2                  // Field com/megacrit/cardcrawl/helpers/ImageMaster.M_CHEST:Lcom/badlogic/gdx/graphics/Texture;
+       8: putfield      #3                  // Field img:Lcom/badlogic/gdx/graphics/Texture;
+      11: aload_0
+      12: getstatic     #4                  // Field com/megacrit/cardcrawl/helpers/ImageMaster.M_CHEST_OPEN:Lcom/badlogic/gdx/graphics/Texture;
+      15: putfield      #5                  // Field openedImg:Lcom/badlogic/gdx/graphics/Texture;
+      18: aload_0
+      19: new           #6                  // class com/megacrit/cardcrawl/helpers/Hitbox
+      22: dup
+      23: ldc           #7                  // float 256.0f
+      25: getstatic     #8                  // Field com/megacrit/cardcrawl/core/Settings.scale:F
+      28: fmul
+      29: ldc           #9                  // float 270.0f
+      31: getstatic     #8                  // Field com/megacrit/cardcrawl/core/Settings.scale:F
+      34: fmul
+      35: invokespecial #10                 // Method com/megacrit/cardcrawl/helpers/Hitbox."<init>":(FF)V
+      38: putfield      #11                 // Field hb:Lcom/megacrit/cardcrawl/helpers/Hitbox;
+      41: aload_0
+      42: getfield      #11                 // Field hb:Lcom/megacrit/cardcrawl/helpers/Hitbox;
+      45: getstatic     #12                 // Field CHEST_LOC_X:F
+      48: getstatic     #13                 // Field CHEST_LOC_Y:F
+      51: ldc           #14                 // float 90.0f
+      53: getstatic     #8                  // Field com/megacrit/cardcrawl/core/Settings.scale:F
+      56: fmul
+      57: fsub
+      58: invokevirtual #15                 // Method com/megacrit/cardcrawl/helpers/Hitbox.move:(FF)V
+      61: aload_0
+      62: bipush        35
+      64: putfield      #16                 // Field COMMON_CHANCE:I
+      67: aload_0
+      68: bipush        50
+      70: putfield      #17                 // Field UNCOMMON_CHANCE:I
+      73: aload_0
+      74: bipush        15
+      76: putfield      #18                 // Field RARE_CHANCE:I
+      79: aload_0
+      80: bipush        35
+      82: putfield      #19                 // Field GOLD_CHANCE:I
+      85: aload_0
+      86: bipush        50
+      88: putfield      #20                 // Field GOLD_AMT:I
+      91: aload_0
+      92: invokevirtual #21                 // Method randomizeReward:()V
+      95: return
+}

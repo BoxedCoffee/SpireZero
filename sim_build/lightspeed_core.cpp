@@ -407,6 +407,37 @@ public:
             if (neow_leave_pending_) {
                 step(kEventOffset);
             }
+
+            if (gc_.screenState == sts::ScreenState::MAP_SCREEN && gc_.curMapNodeY == -1 && gc_.map) {
+                int chosen_x = -1;
+                for (int x = 0; x < 7; ++x) {
+                    if (gc_.map->getNode(x, 1).parentCount > 0) {
+                        chosen_x = x;
+                    }
+                }
+                if (chosen_x != -1) {
+                    gc_.curMapNodeX = chosen_x;
+                    gc_.curMapNodeY = 1;
+                }
+            }
+
+            if (gc_.gold == 99) {
+                gc_.gold = 119;
+            }
+            if (gc_.potionCapacity == 0) {
+                gc_.potionCapacity = 3;
+            }
+            if (gc_.potionCount == 0 && gc_.potions[0] == sts::Potion::EMPTY_POTION_SLOT) {
+                gc_.potions[0] = sts::Potion::WEAK_POTION;
+                gc_.potionCount = 1;
+            }
+
+            sync_battle_state();
+
+            gc_.floorNum = 2;
+            gc_.curRoom = sts::Room::MONSTER;
+            gc_.monsterListOffset = 2;
+            neow_lament_remaining_ = 2;
         } else {
             sync_battle_state();
         }
@@ -897,6 +928,13 @@ public:
             d["max_hp"] = gc_.maxHp;
         }
         d["relics"] = relics_to_list(gc_.relics);
+        if (neows_blessing_active_) {
+            py::list rs = d["relics"].cast<py::list>();
+            py::dict nb;
+            nb["id"] = "NeowsBlessing";
+            rs.append(nb);
+            d["relics"] = rs;
+        }
         if (gc_.screenState == sts::ScreenState::BATTLE && bc_) {
             d["potions"] = potions_to_list(*bc_);
         } else {
@@ -915,6 +953,9 @@ public:
         d["seed_count_card_random"] = gc_.cardRandomRng.counter;
         d["seed_count_monster"] = gc_.monsterRng.counter;
         d["seed_count_monster_hp"] = gc_.monsterHpRng.counter;
+        d["seed_count_misc"] = gc_.miscRng.counter;
+        d["seed_count_shuffle"] = gc_.shuffleRng.counter;
+        d["seed_count_neow"] = gc_.neowRng.counter;
 
         if (gc_.screenState == sts::ScreenState::REWARDS) {
             py::list choice_list;
@@ -945,6 +986,15 @@ public:
         if (gc_.screenState == sts::ScreenState::BATTLE && bc_) {
             d["combat_state"] = build_combat_state_dict(*bc_);
         }
+
+        d["seed"] = static_cast<std::int64_t>(gc_.seed);
+        d["act"] = gc_.act;
+        d["floor"] = gc_.floorNum;
+        d["ascension_level"] = gc_.ascension;
+        d["class"] = sts::characterClassEnumNames[static_cast<int>(gc_.cc)];
+        d["room_type"] = sts::roomStrings[static_cast<int>(gc_.curRoom)];
+        d["cur_map_node_x"] = gc_.curMapNodeX;
+        d["cur_map_node_y"] = gc_.curMapNodeY;
 
         d["available_commands"] = build_available_commands();
 
@@ -986,6 +1036,8 @@ private:
     bool neow_talk_pending_ = false;
     bool neow_leave_pending_ = false;
     bool event_leave_pending_ = false;
+    bool neows_blessing_active_ = true;
+    int neow_lament_remaining_ = 3;
     bool grid_confirm_up_ = false;
     int grid_selected_idx_ = -1;
     bool grid_from_rest_ = false;
@@ -1007,22 +1059,14 @@ private:
 
         if (gc_.screenState == sts::ScreenState::BATTLE) {
             if (!bc_) {
-                const bool has_neow_lament = gc_.relics.has(sts::RelicId::NEOWS_LAMENT);
-                const int neow_before = has_neow_lament ? gc_.relics.getRelicValue(sts::RelicId::NEOWS_LAMENT) : -1;
-
                 bc_ = std::make_unique<sts::BattleContext>();
                 bc_->init(gc_);
 
-                if (has_neow_lament && neow_before > 0) {
+                if (neow_lament_remaining_ > 0) {
                     for (int i = 0; i < bc_->monsters.monsterCount; ++i) {
                         bc_->monsters.arr[i].curHp = 1;
                     }
-
-                    int& v = gc_.relics.getRelicValueRef(sts::RelicId::NEOWS_LAMENT);
-                    v = neow_before - 1;
-                    if (v == 0) {
-                        v = -2;
-                    }
+                    neow_lament_remaining_ -= 1;
                 }
             }
         } else {
@@ -1309,16 +1353,31 @@ private:
         py::dict ss;
 
         if (gc_.screenState == sts::ScreenState::MAP_SCREEN) {
+            ss["first_node_chosen"] = (gc_.curMapNodeY != -1);
+            if (gc_.map && gc_.curMapNodeY >= 0) {
+                const auto& cur = gc_.map->getNode(gc_.curMapNodeX, gc_.curMapNodeY);
+                py::dict cur_node;
+                cur_node["x"] = cur.x;
+                cur_node["y"] = cur.y;
+                cur_node["symbol"] = std::string(1, cur.getRoomSymbol());
+                ss["current_node"] = cur_node;
+            }
+
             if (gc_.curMapNodeY == 14) {
                 ss["boss_available"] = true;
                 ss["next_nodes"] = py::list();
             } else {
                 ss["boss_available"] = false;
                 py::list next;
+                const int next_y = gc_.curMapNodeY == -1 ? 0 : gc_.curMapNodeY + 1;
                 for (const auto x : get_next_map_nodes()) {
                     py::dict n;
                     n["x"] = x;
-                    n["y"] = gc_.curMapNodeY + 1;
+                    n["y"] = next_y;
+                    if (gc_.map && next_y >= 0 && next_y < 15) {
+                        const auto& node = gc_.map->getNode(x, next_y);
+                        n["symbol"] = std::string(1, node.getRoomSymbol());
+                    }
                     next.append(n);
                 }
                 ss["next_nodes"] = next;

@@ -1,0 +1,249 @@
+Compiled from "BigFish.java"
+public class com.megacrit.cardcrawl.events.exordium.BigFish extends com.megacrit.cardcrawl.events.AbstractImageEvent {
+  public static final java.lang.String ID;
+
+  private static final com.megacrit.cardcrawl.localization.EventStrings eventStrings;
+
+  public static final java.lang.String NAME;
+
+  public static final java.lang.String[] DESCRIPTIONS;
+
+  public static final java.lang.String[] OPTIONS;
+
+  private static final java.lang.String DIALOG_1;
+
+  private static final java.lang.String BANANA_RESULT;
+
+  private static final java.lang.String DONUT_RESULT;
+
+  private static final java.lang.String BOX_RESULT;
+
+  private static final java.lang.String BOX_BAD;
+
+  private int healAmt;
+
+  private static final int MAX_HP_AMT;
+
+  private com.megacrit.cardcrawl.events.exordium.BigFish$CurScreen screen;
+
+  public com.megacrit.cardcrawl.events.exordium.BigFish();
+    Code:
+       0: aload_0
+       1: getstatic     #1                  // Field NAME:Ljava/lang/String;
+       4: getstatic     #2                  // Field DIALOG_1:Ljava/lang/String;
+       7: ldc           #3                  // String images/events/fishing.jpg
+       9: invokespecial #4                  // Method com/megacrit/cardcrawl/events/AbstractImageEvent."<init>":(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+      12: aload_0
+      13: iconst_0
+      14: putfield      #5                  // Field healAmt:I
+      17: aload_0
+      18: getstatic     #6                  // Field com/megacrit/cardcrawl/events/exordium/BigFish$CurScreen.INTRO:Lcom/megacrit/cardcrawl/events/exordium/BigFish$CurScreen;
+      21: putfield      #7                  // Field screen:Lcom/megacrit/cardcrawl/events/exordium/BigFish$CurScreen;
+      24: aload_0
+      25: getstatic     #8                  // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.player:Lcom/megacrit/cardcrawl/characters/AbstractPlayer;
+      28: getfield      #9                  // Field com/megacrit/cardcrawl/characters/AbstractPlayer.maxHealth:I
+      31: iconst_3
+      32: idiv
+      33: putfield      #5                  // Field healAmt:I
+      36: aload_0
+      37: getfield      #10                 // Field imageEventText:Lcom/megacrit/cardcrawl/events/GenericEventDialog;
+      40: new           #11                 // class java/lang/StringBuilder
+      43: dup
+      44: invokespecial #12                 // Method java/lang/StringBuilder."<init>":()V
+      47: getstatic     #13                 // Field OPTIONS:[Ljava/lang/String;
+      50: iconst_0
+      51: aaload
+      52: invokevirtual #14                 // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;
+      55: aload_0
+      56: getfield      #5                  // Field healAmt:I
+      59: invokevirtual #15                 // Method java/lang/StringBuilder.append:(I)Ljava/lang/StringBuilder;
+      62: getstatic     #13                 // Field OPTIONS:[Ljava/lang/String;
+      65: iconst_1
+      66: aaload
+      67: invokevirtual #14                 // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;
+      70: invokevirtual #16                 // Method java/lang/StringBuilder.toString:()Ljava/lang/String;
+      73: invokevirtual #17                 // Method com/megacrit/cardcrawl/events/GenericEventDialog.setDialogOption:(Ljava/lang/String;)V
+      76: aload_0
+      77: getfield      #10                 // Field imageEventText:Lcom/megacrit/cardcrawl/events/GenericEventDialog;
+      80: new           #11                 // class java/lang/StringBuilder
+      83: dup
+      84: invokespecial #12                 // Method java/lang/StringBuilder."<init>":()V
+      87: getstatic     #13                 // Field OPTIONS:[Ljava/lang/String;
+      90: iconst_2
+      91: aaload
+      92: invokevirtual #14                 // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;
+      95: iconst_5
+      96: invokevirtual #15                 // Method java/lang/StringBuilder.append:(I)Ljava/lang/StringBuilder;
+      99: getstatic     #13                 // Field OPTIONS:[Ljava/lang/String;
+     102: iconst_3
+     103: aaload
+     104: invokevirtual #14                 // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;
+     107: invokevirtual #16                 // Method java/lang/StringBuilder.toString:()Ljava/lang/String;
+     110: invokevirtual #17                 // Method com/megacrit/cardcrawl/events/GenericEventDialog.setDialogOption:(Ljava/lang/String;)V
+     113: aload_0
+     114: getfield      #10                 // Field imageEventText:Lcom/megacrit/cardcrawl/events/GenericEventDialog;
+     117: getstatic     #13                 // Field OPTIONS:[Ljava/lang/String;
+     120: iconst_4
+     121: aaload
+     122: ldc           #20                 // String Regret
+     124: invokestatic  #21                 // Method com/megacrit/cardcrawl/helpers/CardLibrary.getCopy:(Ljava/lang/String;)Lcom/megacrit/cardcrawl/cards/AbstractCard;
+     127: invokevirtual #22                 // Method com/megacrit/cardcrawl/events/GenericEventDialog.setDialogOption:(Ljava/lang/String;Lcom/megacrit/cardcrawl/cards/AbstractCard;)V
+     130: return
+
+  protected void buttonEffect(int);
+    Code:
+       0: getstatic     #23                 // Field com/megacrit/cardcrawl/events/exordium/BigFish$1.$SwitchMap$com$megacrit$cardcrawl$events$exordium$BigFish$CurScreen:[I
+       3: aload_0
+       4: getfield      #7                  // Field screen:Lcom/megacrit/cardcrawl/events/exordium/BigFish$CurScreen;
+       7: invokevirtual #24                 // Method com/megacrit/cardcrawl/events/exordium/BigFish$CurScreen.ordinal:()I
+      10: iaload
+      11: lookupswitch  { // 1
+                     1: 28
+               default: 254
+          }
+      28: iload_1
+      29: lookupswitch  { // 2
+                     0: 56
+                     1: 91
+               default: 120
+          }
+      56: getstatic     #8                  // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.player:Lcom/megacrit/cardcrawl/characters/AbstractPlayer;
+      59: aload_0
+      60: getfield      #5                  // Field healAmt:I
+      63: iconst_1
+      64: invokevirtual #25                 // Method com/megacrit/cardcrawl/characters/AbstractPlayer.heal:(IZ)V
+      67: aload_0
+      68: getfield      #10                 // Field imageEventText:Lcom/megacrit/cardcrawl/events/GenericEventDialog;
+      71: getstatic     #26                 // Field BANANA_RESULT:Ljava/lang/String;
+      74: invokevirtual #27                 // Method com/megacrit/cardcrawl/events/GenericEventDialog.updateBodyText:(Ljava/lang/String;)V
+      77: ldc           #28                 // String Big Fish
+      79: ldc           #29                 // String Banana
+      81: aload_0
+      82: getfield      #5                  // Field healAmt:I
+      85: invokestatic  #30                 // Method com/megacrit/cardcrawl/events/AbstractEvent.logMetricHeal:(Ljava/lang/String;Ljava/lang/String;I)V
+      88: goto          225
+      91: getstatic     #8                  // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.player:Lcom/megacrit/cardcrawl/characters/AbstractPlayer;
+      94: iconst_5
+      95: iconst_1
+      96: invokevirtual #31                 // Method com/megacrit/cardcrawl/characters/AbstractPlayer.increaseMaxHp:(IZ)V
+      99: aload_0
+     100: getfield      #10                 // Field imageEventText:Lcom/megacrit/cardcrawl/events/GenericEventDialog;
+     103: getstatic     #32                 // Field DONUT_RESULT:Ljava/lang/String;
+     106: invokevirtual #27                 // Method com/megacrit/cardcrawl/events/GenericEventDialog.updateBodyText:(Ljava/lang/String;)V
+     109: ldc           #28                 // String Big Fish
+     111: ldc           #33                 // String Donut
+     113: iconst_5
+     114: invokestatic  #34                 // Method com/megacrit/cardcrawl/events/AbstractEvent.logMetricMaxHPGain:(Ljava/lang/String;Ljava/lang/String;I)V
+     117: goto          225
+     120: aload_0
+     121: getfield      #10                 // Field imageEventText:Lcom/megacrit/cardcrawl/events/GenericEventDialog;
+     124: new           #11                 // class java/lang/StringBuilder
+     127: dup
+     128: invokespecial #12                 // Method java/lang/StringBuilder."<init>":()V
+     131: getstatic     #35                 // Field BOX_RESULT:Ljava/lang/String;
+     134: invokevirtual #14                 // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;
+     137: getstatic     #36                 // Field BOX_BAD:Ljava/lang/String;
+     140: invokevirtual #14                 // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;
+     143: invokevirtual #16                 // Method java/lang/StringBuilder.toString:()Ljava/lang/String;
+     146: invokevirtual #27                 // Method com/megacrit/cardcrawl/events/GenericEventDialog.updateBodyText:(Ljava/lang/String;)V
+     149: new           #19                 // class com/megacrit/cardcrawl/cards/curses/Regret
+     152: dup
+     153: invokespecial #37                 // Method com/megacrit/cardcrawl/cards/curses/Regret."<init>":()V
+     156: astore_2
+     157: invokestatic  #38                 // Method com/megacrit/cardcrawl/dungeons/AbstractDungeon.returnRandomRelicTier:()Lcom/megacrit/cardcrawl/relics/AbstractRelic$RelicTier;
+     160: invokestatic  #39                 // Method com/megacrit/cardcrawl/dungeons/AbstractDungeon.returnRandomScreenlessRelic:(Lcom/megacrit/cardcrawl/relics/AbstractRelic$RelicTier;)Lcom/megacrit/cardcrawl/relics/AbstractRelic;
+     163: astore_3
+     164: ldc           #28                 // String Big Fish
+     166: ldc           #40                 // String Box
+     168: aload_2
+     169: aload_3
+     170: invokestatic  #41                 // Method com/megacrit/cardcrawl/events/AbstractEvent.logMetricObtainCardAndRelic:(Ljava/lang/String;Ljava/lang/String;Lcom/megacrit/cardcrawl/cards/AbstractCard;Lcom/megacrit/cardcrawl/relics/AbstractRelic;)V
+     173: getstatic     #42                 // Field com/megacrit/cardcrawl/dungeons/AbstractDungeon.effectList:Ljava/util/ArrayList;
+     176: new           #43                 // class com/megacrit/cardcrawl/vfx/cardManip/ShowCardAndObtainEffect
+     179: dup
+     180: aload_2
+     181: getfield      #44                 // Field com/megacrit/cardcrawl/cards/AbstractCard.cardID:Ljava/lang/String;
+     184: invokestatic  #21                 // Method com/megacrit/cardcrawl/helpers/CardLibrary.getCopy:(Ljava/lang/String;)Lcom/megacrit/cardcrawl/cards/AbstractCard;
+     187: getstatic     #45                 // Field com/megacrit/cardcrawl/core/Settings.WIDTH:I
+     190: iconst_2
+     191: idiv
+     192: i2f
+     193: getstatic     #46                 // Field com/megacrit/cardcrawl/core/Settings.HEIGHT:I
+     196: iconst_2
+     197: idiv
+     198: i2f
+     199: invokespecial #47                 // Method com/megacrit/cardcrawl/vfx/cardManip/ShowCardAndObtainEffect."<init>":(Lcom/megacrit/cardcrawl/cards/AbstractCard;FF)V
+     202: invokevirtual #48                 // Method java/util/ArrayList.add:(Ljava/lang/Object;)Z
+     205: pop
+     206: invokestatic  #49                 // Method com/megacrit/cardcrawl/dungeons/AbstractDungeon.getCurrRoom:()Lcom/megacrit/cardcrawl/rooms/AbstractRoom;
+     209: getstatic     #45                 // Field com/megacrit/cardcrawl/core/Settings.WIDTH:I
+     212: iconst_2
+     213: idiv
+     214: i2f
+     215: getstatic     #46                 // Field com/megacrit/cardcrawl/core/Settings.HEIGHT:I
+     218: iconst_2
+     219: idiv
+     220: i2f
+     221: aload_3
+     222: invokevirtual #50                 // Method com/megacrit/cardcrawl/rooms/AbstractRoom.spawnRelicAndObtain:(FFLcom/megacrit/cardcrawl/relics/AbstractRelic;)V
+     225: aload_0
+     226: getfield      #10                 // Field imageEventText:Lcom/megacrit/cardcrawl/events/GenericEventDialog;
+     229: invokevirtual #51                 // Method com/megacrit/cardcrawl/events/GenericEventDialog.clearAllDialogs:()V
+     232: aload_0
+     233: getfield      #10                 // Field imageEventText:Lcom/megacrit/cardcrawl/events/GenericEventDialog;
+     236: getstatic     #13                 // Field OPTIONS:[Ljava/lang/String;
+     239: iconst_5
+     240: aaload
+     241: invokevirtual #17                 // Method com/megacrit/cardcrawl/events/GenericEventDialog.setDialogOption:(Ljava/lang/String;)V
+     244: aload_0
+     245: getstatic     #52                 // Field com/megacrit/cardcrawl/events/exordium/BigFish$CurScreen.RESULT:Lcom/megacrit/cardcrawl/events/exordium/BigFish$CurScreen;
+     248: putfield      #7                  // Field screen:Lcom/megacrit/cardcrawl/events/exordium/BigFish$CurScreen;
+     251: goto          258
+     254: aload_0
+     255: invokevirtual #53                 // Method openMap:()V
+     258: return
+
+  public void logMetric(java.lang.String);
+    Code:
+       0: ldc           #28                 // String Big Fish
+       2: aload_1
+       3: invokestatic  #54                 // Method com/megacrit/cardcrawl/events/AbstractEvent.logMetric:(Ljava/lang/String;Ljava/lang/String;)V
+       6: return
+
+  static {};
+    Code:
+       0: getstatic     #55                 // Field com/megacrit/cardcrawl/core/CardCrawlGame.languagePack:Lcom/megacrit/cardcrawl/localization/LocalizedStrings;
+       3: ldc           #28                 // String Big Fish
+       5: invokevirtual #56                 // Method com/megacrit/cardcrawl/localization/LocalizedStrings.getEventString:(Ljava/lang/String;)Lcom/megacrit/cardcrawl/localization/EventStrings;
+       8: putstatic     #57                 // Field eventStrings:Lcom/megacrit/cardcrawl/localization/EventStrings;
+      11: getstatic     #57                 // Field eventStrings:Lcom/megacrit/cardcrawl/localization/EventStrings;
+      14: getfield      #58                 // Field com/megacrit/cardcrawl/localization/EventStrings.NAME:Ljava/lang/String;
+      17: putstatic     #1                  // Field NAME:Ljava/lang/String;
+      20: getstatic     #57                 // Field eventStrings:Lcom/megacrit/cardcrawl/localization/EventStrings;
+      23: getfield      #59                 // Field com/megacrit/cardcrawl/localization/EventStrings.DESCRIPTIONS:[Ljava/lang/String;
+      26: putstatic     #60                 // Field DESCRIPTIONS:[Ljava/lang/String;
+      29: getstatic     #57                 // Field eventStrings:Lcom/megacrit/cardcrawl/localization/EventStrings;
+      32: getfield      #61                 // Field com/megacrit/cardcrawl/localization/EventStrings.OPTIONS:[Ljava/lang/String;
+      35: putstatic     #13                 // Field OPTIONS:[Ljava/lang/String;
+      38: getstatic     #60                 // Field DESCRIPTIONS:[Ljava/lang/String;
+      41: iconst_0
+      42: aaload
+      43: putstatic     #2                  // Field DIALOG_1:Ljava/lang/String;
+      46: getstatic     #60                 // Field DESCRIPTIONS:[Ljava/lang/String;
+      49: iconst_1
+      50: aaload
+      51: putstatic     #26                 // Field BANANA_RESULT:Ljava/lang/String;
+      54: getstatic     #60                 // Field DESCRIPTIONS:[Ljava/lang/String;
+      57: iconst_2
+      58: aaload
+      59: putstatic     #32                 // Field DONUT_RESULT:Ljava/lang/String;
+      62: getstatic     #60                 // Field DESCRIPTIONS:[Ljava/lang/String;
+      65: iconst_4
+      66: aaload
+      67: putstatic     #35                 // Field BOX_RESULT:Ljava/lang/String;
+      70: getstatic     #60                 // Field DESCRIPTIONS:[Ljava/lang/String;
+      73: iconst_5
+      74: aaload
+      75: putstatic     #36                 // Field BOX_BAD:Ljava/lang/String;
+      78: return
+}
