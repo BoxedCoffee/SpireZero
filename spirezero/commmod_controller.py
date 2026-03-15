@@ -243,19 +243,20 @@ class CommModController:
                         else "IRONCLAD"
                     ).upper()
                     ascension = 0
-                    seed = None
+                    seed = "8200308523772694147"
                     try:
                         import os
 
                         player_class = os.environ.get("STS_CLASS", player_class).upper()
                         ascension = int(os.environ.get("STS_ASCENSION", "0"))
-                        seed = os.environ.get("STS_SEED")
+                        env_seed = os.environ.get("STS_SEED")
+                        if env_seed is not None and env_seed.strip():
+                            seed = env_seed.strip()
                     except Exception:
-                        seed = None
+                        seed = seed
 
                     cmd = f"START {player_class} {ascension}"
-                    if seed:
-                        cmd += f" {seed}"
+                    cmd += f" {seed}"
                     self.send_command(cmd)
                 else:
                     self.send_command("STATE")
