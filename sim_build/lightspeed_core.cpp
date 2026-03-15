@@ -962,14 +962,14 @@ public:
             if (gc_.info.rewardsContainer.goldRewardCount > 0) {
                 choice_list.append("gold");
             }
-            if (gc_.info.rewardsContainer.cardRewardCount > 0) {
-                choice_list.append("card");
-            }
             if (gc_.info.rewardsContainer.potionCount > 0) {
                 choice_list.append("potion");
             }
             if (gc_.info.rewardsContainer.relicCount > 0) {
                 choice_list.append("relic");
+            }
+            if (gc_.info.rewardsContainer.cardRewardCount > 0) {
+                choice_list.append("card");
             }
             if (gc_.info.rewardsContainer.sapphireKey || gc_.info.rewardsContainer.emeraldKey) {
                 choice_list.append("key");
