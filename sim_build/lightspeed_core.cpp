@@ -785,6 +785,10 @@ public:
                     grid_confirm_up_ = false;
                     grid_selected_idx_ = -1;
                     a.execute(gc_);
+                    if (gc_.curEvent == sts::Event::NEOW && gc_.screenState == sts::ScreenState::MAP_SCREEN) {
+                        neow_leave_pending_ = true;
+                        gc_.screenState = sts::ScreenState::EVENT_SCREEN;
+                    }
                     if (grid_from_rest_) {
                         campfire_proceed_pending_ = true;
                         gc_.screenState = sts::ScreenState::REST_ROOM;
@@ -1397,9 +1401,7 @@ private:
                     o["choice_index"] = 0;
                     opts.append(o);
                 } else {
-                    const auto order = get_neow_choice_order();
-                    const int n = std::min(2, static_cast<int>(order.size()));
-                    for (int i = 0; i < n; ++i) {
+                    for (int i = 0; i < 4; ++i) {
                         py::dict o;
                         o["disabled"] = false;
                         o["choice_index"] = i;
@@ -1594,11 +1596,7 @@ private:
         }
 
         if (gc_.curEvent == sts::Event::NEOW) {
-            const auto order = get_neow_choice_order();
-            if (choice_index >= static_cast<int>(order.size())) {
-                return choice_index;
-            }
-            return order[choice_index];
+            return choice_index;
         }
 
         if (gc_.curEvent == sts::Event::LIVING_WALL) {
@@ -1623,39 +1621,6 @@ private:
 
         return choice_index;
     }
-
-    std::vector<int> get_neow_choice_order() const {
-        std::vector<int> order;
-        order.reserve(4);
-
-        int lament_idx = -1;
-        int hp_idx = -1;
-        for (int i = 0; i < 4; ++i) {
-            if (gc_.info.neowRewards[i].r == sts::Neow::Bonus::THREE_ENEMY_KILL) {
-                lament_idx = i;
-            }
-            if (gc_.info.neowRewards[i].r == sts::Neow::Bonus::TEN_PERCENT_HP_BONUS) {
-                hp_idx = i;
-            }
-        }
-        if (lament_idx != -1) {
-            order.push_back(lament_idx);
-        }
-        if (hp_idx != -1 && hp_idx != lament_idx) {
-            order.push_back(hp_idx);
-        }
-
-        for (int i = 0; i < 4; ++i) {
-            if (i == lament_idx || i == hp_idx) {
-                continue;
-            }
-            order.push_back(i);
-        }
-
-        return order;
-    }
-
-    
 
     static int campfire_idx_from_action(int rel) {
         switch (rel) {
