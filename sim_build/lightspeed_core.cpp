@@ -172,6 +172,13 @@ py::dict card_to_dict(const sts::CardInstance& c, const sts::BattleContext* bc) 
     return d;
 }
 
+py::dict deck_card_to_dict(const sts::Card& c) {
+    py::dict d;
+    d["id"] = sts::getCardStringId(c.getId());
+    d["upgrades"] = c.getUpgraded();
+    return d;
+}
+
 sts::CardId card_id_from_string_id(const std::string& s) {
     const auto n = static_cast<int>(std::size(sts::cardStringIds));
     for (int i = 1; i < n; ++i) {
@@ -437,7 +444,7 @@ public:
             gc_.floorNum = 2;
             gc_.curRoom = sts::Room::MONSTER;
             gc_.monsterListOffset = 2;
-            neow_lament_remaining_ = 2;
+            neow_lament_remaining_ = 0;
         } else {
             sync_battle_state();
         }
@@ -932,19 +939,18 @@ public:
             d["max_hp"] = gc_.maxHp;
         }
         d["relics"] = relics_to_list(gc_.relics);
-        if (neows_blessing_active_) {
-            py::list rs = d["relics"].cast<py::list>();
-            py::dict nb;
-            nb["id"] = "NeowsBlessing";
-            rs.append(nb);
-            d["relics"] = rs;
-        }
         if (gc_.screenState == sts::ScreenState::BATTLE && bc_) {
             d["potions"] = potions_to_list(*bc_);
         } else {
             d["potions"] = potions_to_list(gc_);
         }
         d["keys"] = keys_to_dict(gc_);
+
+        py::list deck;
+        for (const auto& c : gc_.deck.cards) {
+            deck.append(deck_card_to_dict(c));
+        }
+        d["deck"] = deck;
 
         d["card_blizz_randomizer"] = gc_.cardRarityFactor;
 
@@ -1040,8 +1046,8 @@ private:
     bool neow_talk_pending_ = false;
     bool neow_leave_pending_ = false;
     bool event_leave_pending_ = false;
-    bool neows_blessing_active_ = true;
-    int neow_lament_remaining_ = 3;
+    bool neows_blessing_active_ = false;
+    int neow_lament_remaining_ = 0;
     bool grid_confirm_up_ = false;
     int grid_selected_idx_ = -1;
     bool grid_from_rest_ = false;
@@ -1065,13 +1071,6 @@ private:
             if (!bc_) {
                 bc_ = std::make_unique<sts::BattleContext>();
                 bc_->init(gc_);
-
-                if (neow_lament_remaining_ > 0) {
-                    for (int i = 0; i < bc_->monsters.monsterCount; ++i) {
-                        bc_->monsters.arr[i].curHp = 1;
-                    }
-                    neow_lament_remaining_ -= 1;
-                }
             }
         } else {
             bc_.reset();
