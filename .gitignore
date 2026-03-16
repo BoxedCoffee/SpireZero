@@ -3,7 +3,8 @@ __pycache__/
 *.pyo
 *.pyd
 *.pyo
-_tmp_*.py
+_tmp_*
+*.class
 
 .venv/
 venv/
