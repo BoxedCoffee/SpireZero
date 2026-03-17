@@ -259,8 +259,12 @@ def get_legal_action_mask(obs_v1: dict[str, Any]) -> np.ndarray:
         n = len(hand) if isinstance(hand, list) else 0
         for i in range(min(n, cfg.max_generic_choices)):
             mask[cfg.generic_choose_offset + i] = True
+        if available_commands_set.intersection({"proceed", "confirm"}):
+            mask[cfg.generic_proceed()] = True
         if screen_state.get("can_pick_zero") is True:
             mask[cfg.generic_cancel_index] = True
+        if available_commands_set.intersection({"skip", "leave", "return", "cancel"}):
+            mask[cfg.generic_cancel()] = True
         return mask
 
     relic_ids = _collect_ids(obs_v1.get("relics"), key="id")
