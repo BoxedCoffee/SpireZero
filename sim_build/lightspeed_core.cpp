@@ -453,17 +453,34 @@ public:
     void step(int action_index) {
         sync_battle_state();
 
-        if (campfire_proceed_pending_ && gc_.screenState == sts::ScreenState::REST_ROOM) {
-            campfire_proceed_pending_ = false;
-            gc_.screenState = sts::ScreenState::MAP_SCREEN;
-            sync_battle_state();
-        }
-
         auto invalid = [&](int idx) -> void {
             throw std::invalid_argument("action_index=" + std::to_string(idx));
         };
 
+        if (campfire_proceed_pending_ && gc_.screenState == sts::ScreenState::REST_ROOM) {
+            if (action_index == kGenericProceedIndex || action_index == kGenericCancelIndex) {
+                campfire_proceed_pending_ = false;
+                gc_.screenState = sts::ScreenState::MAP_SCREEN;
+                sync_battle_state();
+                return;
+            }
+            invalid(action_index);
+        }
+
         if (gc_.screenState == sts::ScreenState::BATTLE && bc_ && bc_->inputState == sts::InputState::CARD_SELECT) {
+            if (bc_->cardSelectInfo.cardSelectTask == sts::CardSelectTask::DISCOVERY) {
+                if (kCardRewardOffset <= action_index && action_index < (kCardRewardOffset + 3)) {
+                    const int idx = action_index - kCardRewardOffset;
+                    const sts::search::Action a(sts::search::ActionType::SINGLE_CARD_SELECT, idx);
+                    if (!a.isValidAction(*bc_)) {
+                        invalid(action_index);
+                    }
+                    a.execute(*bc_);
+                    sync_battle_state();
+                    return;
+                }
+                invalid(action_index);
+            }
             if (kGenericChooseOffset <= action_index && action_index < (kGenericChooseOffset + kMaxGenericChoices)) {
                 const int idx = action_index - kGenericChooseOffset;
 
@@ -904,8 +921,22 @@ public:
         py::dict d;
 
         if (gc_.screenState == sts::ScreenState::BATTLE && bc_ && bc_->inputState == sts::InputState::CARD_SELECT) {
-            d["screen_type"] = "HAND_SELECT";
-            d["screen_state"] = build_hand_select_state_dict(*bc_);
+            if (bc_->cardSelectInfo.cardSelectTask == sts::CardSelectTask::DISCOVERY) {
+                d["screen_type"] = "CARD_REWARD";
+                py::dict ss;
+                py::list cards;
+                for (int i = 0; i < 3; ++i) {
+                    py::dict c;
+                    c["id"] = sts::getCardStringId(bc_->cardSelectInfo.discovery_Cards()[i]);
+                    cards.append(c);
+                }
+                ss["cards"] = cards;
+                ss["skip_available"] = false;
+                d["screen_state"] = ss;
+            } else {
+                d["screen_type"] = "HAND_SELECT";
+                d["screen_state"] = build_hand_select_state_dict(*bc_);
+            }
         } else if (bc_ && bc_->outcome == sts::Outcome::PLAYER_LOSS) {
             d["screen_type"] = "GAME_OVER";
             d["screen_state"] = py::dict();
@@ -1591,10 +1622,6 @@ private:
 
     int map_event_choice_index(int choice_index) const {
         if (choice_index < 0) {
-            return choice_index;
-        }
-
-        if (gc_.curEvent == sts::Event::NEOW) {
             return choice_index;
         }
 

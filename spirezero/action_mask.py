@@ -301,7 +301,7 @@ def get_legal_action_mask(obs_v1: dict[str, Any]) -> np.ndarray:
         return mask
 
     if screen_type == "REST":
-        _mask_rest(mask, cfg, obs_v1, screen_state)
+        _mask_rest(mask, cfg, obs_v1, screen_state, available_commands_set)
         return mask
 
     if screen_type == "COMBAT_REWARD":
@@ -309,7 +309,7 @@ def get_legal_action_mask(obs_v1: dict[str, Any]) -> np.ndarray:
         return mask
 
     if screen_type == "GRID":
-        _mask_grid(mask, cfg, screen_state)
+        _mask_grid(mask, cfg, screen_state, available_commands_set)
         return mask
 
     choice_list = obs_v1.get("choice_list")
@@ -499,7 +499,13 @@ def _mask_shop(mask: np.ndarray, cfg: ActionSpaceConfig, obs: dict[str, Any], sc
             mask[cfg.shop_purge_index] = True
 
 
-def _mask_rest(mask: np.ndarray, cfg: ActionSpaceConfig, obs: dict[str, Any], screen_state: dict[str, Any]) -> None:
+def _mask_rest(
+    mask: np.ndarray,
+    cfg: ActionSpaceConfig,
+    obs: dict[str, Any],
+    screen_state: dict[str, Any],
+    available_commands_set: set[str],
+) -> None:
     keys = obs.get("keys") or {}
     ruby_key_obtained = bool(keys.get("ruby", False))
 
@@ -521,6 +527,9 @@ def _mask_rest(mask: np.ndarray, cfg: ActionSpaceConfig, obs: dict[str, Any], sc
         mask[cfg.campfire_lift_index()] = True
     if "toke" in options_set:
         mask[cfg.campfire_toke_index()] = True
+
+    if available_commands_set.intersection({"proceed", "confirm"}):
+        mask[cfg.generic_proceed()] = True
 
 
 def _mask_combat_reward(
@@ -546,7 +555,12 @@ def _mask_combat_reward(
         mask[cfg.combat_reward_proceed_index] = True
 
 
-def _mask_grid(mask: np.ndarray, cfg: ActionSpaceConfig, screen_state: dict[str, Any]) -> None:
+def _mask_grid(
+    mask: np.ndarray,
+    cfg: ActionSpaceConfig,
+    screen_state: dict[str, Any],
+    available_commands_set: set[str],
+) -> None:
     cards = screen_state.get("cards") or []
     selected_cards = screen_state.get("selected_cards") or []
 
@@ -577,7 +591,7 @@ def _mask_grid(mask: np.ndarray, cfg: ActionSpaceConfig, screen_state: dict[str,
                 continue
             mask[cfg.grid_select_index(i)] = True
 
-    if confirm_up:
+    if confirm_up or available_commands_set.intersection({"proceed", "confirm"}):
         mask[cfg.grid_confirm_index] = True
 
 

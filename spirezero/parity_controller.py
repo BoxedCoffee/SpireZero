@@ -226,8 +226,18 @@ class ParityHarness:
 
         if screen_type == "GRID":
             screen_state = obs_v1.get("screen_state")
-            if isinstance(screen_state, dict) and bool(screen_state.get("confirm_up", False)):
-                if mask[self._cmd._cfg.grid_confirm_index]:
+            if isinstance(screen_state, dict) and mask[self._cmd._cfg.grid_confirm_index]:
+                if bool(screen_state.get("confirm_up", False)):
+                    return int(self._cmd._cfg.grid_confirm_index)
+
+                num_cards = screen_state.get("num_cards")
+                any_number = bool(screen_state.get("any_number", False))
+                selected_cards = screen_state.get("selected_cards")
+                selected_count = len(selected_cards) if isinstance(selected_cards, list) else 0
+
+                if (isinstance(num_cards, int) and selected_count >= num_cards) or (
+                    any_number and selected_count > 0
+                ):
                     return int(self._cmd._cfg.grid_confirm_index)
 
         if self._rng is None:

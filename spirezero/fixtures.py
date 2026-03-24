@@ -37,6 +37,19 @@ _VOLATILE_KEYS: frozenset[str] = frozenset(
         "click",
         "clicked",
         "mouse",
+        "seed_count_ai",
+        "seed_count_card",
+        "seed_count_card_random",
+        "seed_count_event",
+        "seed_count_merchant",
+        "seed_count_misc",
+        "seed_count_monster",
+        "seed_count_monster_hp",
+        "seed_count_neow",
+        "seed_count_potion",
+        "seed_count_relic",
+        "seed_count_shuffle",
+        "seed_count_treasure",
     }
 )
 
@@ -208,6 +221,25 @@ def filter_strict_obs_v1(obs_v1: JsonDict) -> JsonDict:
     if isinstance(gold, int):
         out["gold"] = gold
 
+    for k in (
+        "seed_count_neow",
+        "seed_count_misc",
+        "seed_count_card",
+        "seed_count_card_random",
+        "seed_count_shuffle",
+        "seed_count_monster",
+        "seed_count_monster_hp",
+        "seed_count_ai",
+        "seed_count_potion",
+        "seed_count_event",
+        "seed_count_relic",
+        "seed_count_treasure",
+        "seed_count_merchant",
+    ):
+        v = obs_v1.get(k)
+        if isinstance(v, int):
+            out[k] = v
+
     available_commands = obs_v1.get("available_commands")
     if isinstance(available_commands, list):
         keep_cmds = {"skip", "proceed", "confirm", "return", "leave", "cancel"}
@@ -297,7 +329,6 @@ def filter_strict_obs_v1(obs_v1: JsonDict) -> JsonDict:
             if not isinstance(cards_any, list):
                 return []
             out_cards: list[JsonDict] = []
-            keep_ids = {"Clash", "Grand Finale", "SignatureMove", "Normality"}
             for c in cards_any:
                 if not isinstance(c, dict):
                     continue
@@ -309,8 +340,7 @@ def filter_strict_obs_v1(obs_v1: JsonDict) -> JsonDict:
                     continue
                 if not isinstance(has_target, bool):
                     continue
-                cid_out = cid if cid in keep_ids else ""
-                cd: JsonDict = {"id": cid_out, "type": ctype, "cost": cost, "has_target": has_target}
+                cd: JsonDict = {"id": cid, "type": ctype, "cost": cost, "has_target": has_target}
                 out_cards.append(cd)
             return out_cards
 
