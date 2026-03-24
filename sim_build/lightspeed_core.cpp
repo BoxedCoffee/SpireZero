@@ -471,7 +471,13 @@ public:
             if (bc_->cardSelectInfo.cardSelectTask == sts::CardSelectTask::DISCOVERY) {
                 if (kCardRewardOffset <= action_index && action_index < (kCardRewardOffset + 3)) {
                     const int idx = action_index - kCardRewardOffset;
-                    const sts::search::Action a(sts::search::ActionType::SINGLE_CARD_SELECT, idx);
+                    std::array<std::pair<std::string, int>, 3> order;
+                    for (int i = 0; i < 3; ++i) {
+                        order[i] = {sts::getCardStringId(bc_->cardSelectInfo.discovery_Cards()[i]), i};
+                    }
+                    std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+                    const int mapped_idx = order[idx].second;
+                    const sts::search::Action a(sts::search::ActionType::SINGLE_CARD_SELECT, mapped_idx);
                     if (!a.isValidAction(*bc_)) {
                         invalid(action_index);
                     }
@@ -813,6 +819,13 @@ public:
                         neow_leave_pending_ = true;
                         gc_.screenState = sts::ScreenState::EVENT_SCREEN;
                     }
+                    if (
+                        gc_.screenState == sts::ScreenState::EVENT_SCREEN &&
+                        (gc_.curEvent == sts::Event::TRANSMORGRIFIER || gc_.curEvent == sts::Event::UPGRADE_SHRINE) &&
+                        gc_.info.eventData != 0
+                    ) {
+                        event_leave_pending_ = true;
+                    }
                     if (grid_from_rest_) {
                         campfire_proceed_pending_ = true;
                         gc_.screenState = sts::ScreenState::REST_ROOM;
@@ -925,9 +938,14 @@ public:
                 d["screen_type"] = "CARD_REWARD";
                 py::dict ss;
                 py::list cards;
+                std::array<std::pair<std::string, int>, 3> order;
+                for (int i = 0; i < 3; ++i) {
+                    order[i] = {sts::getCardStringId(bc_->cardSelectInfo.discovery_Cards()[i]), i};
+                }
+                std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
                 for (int i = 0; i < 3; ++i) {
                     py::dict c;
-                    c["id"] = sts::getCardStringId(bc_->cardSelectInfo.discovery_Cards()[i]);
+                    c["id"] = order[i].first;
                     cards.append(c);
                 }
                 ss["cards"] = cards;

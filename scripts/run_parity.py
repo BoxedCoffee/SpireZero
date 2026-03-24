@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import random
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -56,6 +57,12 @@ def main() -> int:
     parser.add_argument("--suicide-after-act", type=int, default=1)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--timeout", type=int, default=30)
+    parser.add_argument("--launch", type=str, default="")
+    parser.add_argument("--auto-play", action="store_true")
+    parser.add_argument("--auto-play-delay", type=float, default=2.0)
+    parser.add_argument("--launcher-window-title", type=str, default="ModTheSpire")
+    parser.add_argument("--launcher-play-button", type=str, default="Play")
+    parser.add_argument("--auto-play-timeout", type=float, default=30.0)
     parser.add_argument("--out-root", type=str, default=str(Path(__file__).resolve().parents[1] / "logs" / "parity"))
     args = parser.parse_args()
 
@@ -93,11 +100,74 @@ def main() -> int:
     command = f"{python_exe} -u {entrypoint} --plan {plan_path}"
     config_path = _write_commmod_config(command=command, timeout_s=int(args.timeout))
 
+    if args.launch:
+        launch_path = Path(args.launch)
+        if not launch_path.exists():
+            sys.stderr.write(f"launch target not found: {launch_path}\n")
+            return 2
+
+        subprocess.Popen(
+            ["cmd", "/c", "start", "", str(launch_path)],
+            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
+        )
+
+        if args.auto_play:
+            delay_s = float(args.auto_play_delay)
+            if delay_s > 0:
+                time.sleep(delay_s)
+
+            ps = (
+                "$ErrorActionPreference='Stop';"
+                "Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes;"
+                f"$title='{args.launcher_window_title}';"
+                f"$btn='{args.launcher_play_button}';"
+                f"$timeout={float(args.auto_play_timeout)};"
+                "$sw=[Diagnostics.Stopwatch]::StartNew();"
+                "while($sw.Elapsed.TotalSeconds -lt $timeout){"
+                "  $root=[Windows.Automation.AutomationElement]::RootElement;"
+                "  $wins=$root.FindAll([Windows.Automation.TreeScope]::Children,[Windows.Automation.Condition]::TrueCondition);"
+                "  $win=$null;"
+                "  foreach($w in $wins){"
+                "    try { $n=$w.Current.Name } catch { continue }"
+                "    if($n -like ('*' + $title + '*')){ $win=$w; break }"
+                "  }"
+                "  if($win){"
+                "    $actualTitle=$win.Current.Name;"
+                "    $bcond=New-Object Windows.Automation.AndCondition("
+                "      (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty,$btn)),"
+                "      (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Button))"
+                "    );"
+                "    $button=$win.FindFirst([Windows.Automation.TreeScope]::Descendants,$bcond);"
+                "    if($button){"
+                "      $pattern=$button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern);"
+                "      $pattern.Invoke();"
+                "      exit 0;"
+                "    }"
+                "    $ws = New-Object -ComObject WScript.Shell;"
+                "    $null = $ws.AppActivate($actualTitle);"
+                "    $ws.SendKeys('{ENTER}');"
+                "    exit 0;"
+                "  }"
+                "  Start-Sleep -Milliseconds 250;"
+                "}"
+                "exit 1;"
+            )
+
+            subprocess.Popen(
+                ["powershell", "-NoProfile", "-Command", ps],
+                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
+            )
+
     sys.stdout.write(f"plan={plan_path}\n")
     sys.stdout.write(f"commmod_config={config_path}\n")
     sys.stdout.write(f"sweep_count={len(sweep_seeds)}\n")
     sys.stdout.write(f"deep_count={len(deep_seeds)}\n")
-    sys.stdout.write("next: launch Slay the Spire with CommunicationMod enabled\n")
+    if args.launch:
+        sys.stdout.write(f"launched={args.launch}\n")
+        if args.auto_play:
+            sys.stdout.write("auto_play=true\n")
+    else:
+        sys.stdout.write("next: launch Slay the Spire with CommunicationMod enabled\n")
     return 0
 
 
