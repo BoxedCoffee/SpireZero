@@ -1600,3 +1600,5 @@ Progress log (repo updates)
 - DONE: Fixed Windows LPVOID type (`ctypes.c_void_p`) and added tests.
 - DONE: Canonicalized sim factory (`spirezero/sim_factory.py`) and updated parity harness + README.
 - IN PROGRESS: C++ simulator TODO gaps (REWARDS and multi-select CARD_SELECT parity).
+- DONE: lightspeed sim now reports correct `available_commands` for the card reward overlay state.
+- DONE: lightspeed sim now fails loudly on unsupported multi-select CARD_SELECT (instead of silent stalls).
