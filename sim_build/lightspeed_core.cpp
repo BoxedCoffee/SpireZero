@@ -1289,6 +1289,12 @@ private:
 
     py::list build_available_commands() const {
         py::list cmds;
+        if (card_reward_open_) {
+            cmds.append("choose");
+            cmds.append("skip");
+            cmds.append("state");
+            return cmds;
+        }
         if (gc_.screenState == sts::ScreenState::BOSS_RELIC_REWARDS) {
             cmds.append("choose");
             cmds.append("skip");
