@@ -55,9 +55,13 @@ _VOLATILE_KEYS: frozenset[str] = frozenset(
 
 
 def normalize_and_hash(obs_v1: JsonDict) -> str:
-    normalized = _strip_volatile(filter_strict_obs_v1(obs_v1))
+    normalized = filter_hash_obs_v1(obs_v1)
     payload = json.dumps(normalized, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     return hashlib.sha256(payload).hexdigest()
+
+
+def filter_hash_obs_v1(obs_v1: JsonDict) -> JsonDict:
+    return _strip_volatile(filter_strict_obs_v1(obs_v1))
 
 
 def filter_strict_obs_v1(obs_v1: JsonDict) -> JsonDict:

@@ -7,7 +7,7 @@ from ctypes import wintypes
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
 
-LPVOID = wintypes.LPVOID
+LPVOID = ctypes.c_void_p
 
 
 class JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):

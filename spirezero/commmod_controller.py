@@ -12,6 +12,7 @@ from typing import Any, TextIO
 import numpy as np
 
 from spirezero.action_mask import DEFAULT_ACTION_SPACE_CONFIG, ActionSpaceConfig, get_legal_action_mask
+from spirezero.cards_played_tracker import CardsPlayedTracker
 
 
 JsonDict = dict[str, Any]
@@ -45,8 +46,12 @@ class CommModController:
 
         self._stall_repeat_threshold = stall_repeat_threshold
 
+        self._cards_played_tracker = CardsPlayedTracker()
+        self._last_action_was_play = False
+
     def prepare_obs_v1(self, message: JsonDict) -> JsonDict | None:
         if not bool(message.get("in_game", False)):
+            self._cards_played_tracker.reset()
             return None
         game_state = message.get("game_state")
         if not isinstance(game_state, dict):
@@ -59,10 +64,25 @@ class CommModController:
 
         combat_state = game_state.get("combat_state")
         if isinstance(combat_state, dict):
-            if "cards_played_this_turn" not in combat_state or not isinstance(
-                combat_state.get("cards_played_this_turn"), int
-            ):
-                combat_state["cards_played_this_turn"] = 3
+            engine_value = combat_state.get("cards_played_this_turn")
+            self._cards_played_tracker.update(game_state, action_was_play=self._last_action_was_play)
+
+            if not isinstance(engine_value, int):
+                player = combat_state.get("player")
+                powers = (player.get("powers") if isinstance(player, dict) else None) or []
+                hand = combat_state.get("hand") or []
+                normality_active = any(
+                    isinstance(p, dict) and str(p.get("id", "")).lower() == "normality" for p in powers
+                ) or any(
+                    isinstance(c, dict) and str(c.get("id", "")) == "Normality" for c in hand
+                )
+                combat_state["cards_played_this_turn"] = self._cards_played_tracker.get_count(
+                    normality_active=normality_active
+                )
+        else:
+            self._cards_played_tracker.reset()
+
+        self._last_action_was_play = False
 
         return game_state
 
@@ -359,6 +379,7 @@ class CommModController:
         return out[::-1]
 
     def send_command(self, command: str) -> None:
+        self._last_action_was_play = str(command).strip().upper().startswith("PLAY")
         self._stdout.write(command.strip() + "\n")
         self._stdout.flush()
 

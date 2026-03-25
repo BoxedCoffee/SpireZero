@@ -1,0 +1,615 @@
+Audit Checklist (severity-prioritized)
+
+CRITICAL (blocks trustworthy data)
+1) Fix CommModController Normality fallback
+   - Current behavior: if engine-patched `combat_state.cards_played_this_turn` is missing, `spirezero/commmod_controller.py` sets it to 3.
+   - Impact: under Normality, this can prevent any card plays and poison training/fixtures.
+   - Goal: replace hardcoded fallback with a controller-side counter (or remove fallback and rely on masker fail-safe only).
+   - Verification: unit tests covering Normality behavior + a smoke run that reaches combat.
+
+2) Add a minimal test harness
+   - Current state: no `tests/` directory.
+   - Impact: action masking mistakes silently poison data.
+   - Goal: deterministic unit tests for `spirezero/action_mask.py`, `spirezero/fixtures.py`, and the Normality fallback behavior.
+
+HIGH (parity/simulator correctness risks)
+3) Remove/contain Neow hardcoding in `sim_build/lightspeed_core.cpp`
+   - Current behavior: mutates gold/potion capacity/potions and also forces floor/room offsets after auto-resolving Neow.
+   - Impact: simulator can diverge from real game; parity conclusions can be misleading.
+   - Goal: trust engine-derived state after stepping Neow; avoid hardcoded side effects.
+
+4) Resolve known sim mapping gaps (C++ TODOs)
+   - `sim_build/lightspeed_core.cpp` has explicit TODOs around REWARDS two-step mapping and CARD_SELECT semantics.
+   - Impact: stalls/desyncs can look like agent bugs but are unsupported sim screens.
+   - Goal: implement missing mappings or fail loudly and mark unsupported trajectories.
+
+MEDIUM (robustness / maintainability)
+5) Clarify fixtures filtering contracts
+   - Current state: `filter_strict_obs_v1` includes `seed_count_*` but `normalize_and_hash` strips them via `_VOLATILE_KEYS`.
+   - Impact: not inherently wrong, but contract ambiguity causes debugging confusion.
+   - Goal: explicitly separate “debug filtered obs” vs “hashable normalized obs”, or document the pipeline.
+
+6) De-risk `filter_strict_obs_v1` structure
+   - Current state: large function with reused local names (not a bug today, but easy to break in refactors).
+   - Goal: decompose or make variable naming unambiguous.
+
+LOW (small correctness / onboarding)
+7) Windows import stability
+   - `spirezero/windows_job.py` uses `wintypes.LPVOID`, which can fail on some Python/Windows builds.
+   - Goal: use `ctypes.c_void_p`.
+
+8) Naming clarity
+   - `spirezero/conquer_env.py` is an alias to `LightspeedSimEnv`; name can mislead onboarding.
+   - Goal: rename/alias with clearer intent (optional).
+
+Notes from audit (updates vs earlier writeups)
+- SHOP_ROOM vs SHOP_SCREEN mismatch is likely overstated for the current lightspeed path: `sim_build/lightspeed_core.cpp` maps `ScreenState::SHOP_ROOM` to `screen_type="SHOP_SCREEN"`, so `SHOP_ROOM` generally will not surface from that backend.
+
+Recommended Execution Order (updated)
+PhaseWhatBlocks0Test infrastructure + minimal unit testsEverything1Fix CommModController cards_played fallbackTrustworthy Normality traces + data2Clarify fixtures filtering/hash contractsStable hashing + debuggable parity dumps3C++: remove/contain Neow hardcodingSimulator correctness across characters/seeds4C++: address TODO gaps or fail loudlyParity harness reliability5Windows LPVOID fixWindows stability6Rename/alias conquer_env.pyOnboarding clarity
+
+---
+
+Execution Order Summary (legacy; superseded above)
+PhaseWhatBlocks0Test infrastructure + conftestEverything1Decompose fixtures.py → obs_filter.pyParity work, hashing correctness2Normality counter implementationCorrect Normality trace collection3lightspeed_core.cpp CARD_SELECTWatcher, any multi-select combat4Neow auto-resolve hardcodingAll non-Ironclad correctness5available_commands injection contractMasker called from outside controller6windows_job.py LPVOIDWindows stability7conquer_env.py renameOnboarding clarity8SHOP_ROOM/SHOP_SCREEN test coverageConfidence in shop masking9Semantic docstrings on filter/hashMaintenance safety10Episode boundary handlingRequired for any RL training loop11sys.argv entrypoint fixRobustness
+Phases 0–4 are the critical path. Nothing in the real training pipeline is trustworthy until those are green. Phases 5–11 are correctness and robustness improvements that should be done before the first serious training run begins.i need a condensed ,actionable version for a reasonably smart gpt 5.2 (low.med.high) reasoning avalible modle to have this in piecemiel units that are executable and testable4:24 AMArchitected modular task framework for AI agent executionArchitected modular task framework for AI agent executionSpireZero — Agent Work Queue
+Each unit is self-contained: one goal, one test, done. Execute in order. Do not skip ahead.
+
+UNIT 0 — Test scaffolding
+File: tests/conftest.py
+Create the file. No logic, just builders.
+pythonfrom __future__ import annotations
+from typing import Any
+
+def make_card(id="Strike_R", type="ATTACK", cost=1, has_target=True, is_playable=True):
+    return {"id": id, "type": type, "cost": cost, "has_target": has_target, "is_playable": is_playable}
+
+def make_monster(current_hp=10, is_gone=False, half_dead=False, is_dead=False):
+    return {"id": "SpikeSlime_S", "current_hp": current_hp, "max_hp": 10,
+            "is_gone": is_gone, "half_dead": half_dead, "is_dead": is_dead, "powers": []}
+
+def make_power(id="Strength", amount=1):
+    return {"id": id, "amount": amount}
+
+def make_relic(id="Burning Blood"):
+    return {"id": id, "counter": -1}
+
+def make_potion(can_use=True, can_discard=True, requires_target=False):
+    return {"id": "FirePotion", "can_use": can_use, "can_discard": can_discard, "requires_target": requires_target}
+
+def make_empty_potion_slot():
+    return {"id": "EmptyPotionSlot", "can_use": False, "can_discard": False, "requires_target": False}
+
+def make_combat_obs(hand=None, energy=3, monsters=None, powers=None,
+                    potions=None, relics=None, cards_played_this_turn=0,
+                    draw_pile=None, available_commands=None):
+    return {
+        "screen_type": "NONE",
+        "screen_state": {},
+        "available_commands": available_commands or ["end", "play", "state"],
+        "gold": 99,
+        "current_hp": 70, "max_hp": 80,
+        "keys": {"ruby": False},
+        "relics": relics or [],
+        "potions": potions or [],
+        "deck": [],
+        "combat_state": {
+            "turn": 1,
+            "cards_played_this_turn": cards_played_this_turn,
+            "player": {"energy": energy, "current_hp": 70, "max_hp": 80, "block": 0, "powers": powers or []},
+            "hand": hand or [],
+            "draw_pile": draw_pile or [],
+            "discard_pile": [], "exhaust_pile": [],
+            "monsters": monsters or [make_monster()],
+        },
+    }
+Test: python -c "from tests.conftest import make_combat_obs; print('OK')" — must print OK.
+
+UNIT 1 — Baseline masker tests (RED first)
+File: tests/unit/test_action_mask.py
+Write these tests. Most will fail. That is correct — they define the target behavior.
+pythonimport pytest
+from spirezero.action_mask import get_legal_action_mask, DEFAULT_ACTION_SPACE_CONFIG as cfg
+from tests.conftest import *
+
+def test_attack_card_legal_against_alive_monster():
+    obs = make_combat_obs(hand=[make_card(has_target=True)])
+    mask = get_legal_action_mask(obs)
+    assert mask[cfg.play_card_index(0, 1)]
+
+def test_no_target_card_uses_NO_TARGET():
+    obs = make_combat_obs(hand=[make_card(has_target=False, type="SKILL")])
+    mask = get_legal_action_mask(obs)
+    assert mask[cfg.play_card_index(0, cfg.NO_TARGET)]
+    assert not mask[cfg.play_card_index(0, 1)]
+
+def test_unplayable_card_is_illegal():
+    obs = make_combat_obs(hand=[make_card(is_playable=False)])
+    mask = get_legal_action_mask(obs)
+    assert not any(mask[cfg.play_card_index(0, t)] for t in range(cfg.num_targets))
+
+def test_end_turn_always_legal():
+    assert get_legal_action_mask(make_combat_obs())[cfg.end_turn_index]
+
+def test_dead_monster_not_targetable():
+    obs = make_combat_obs(hand=[make_card(has_target=True)], monsters=[make_monster(is_gone=True)])
+    assert not any(get_legal_action_mask(obs)[cfg.play_card_index(0, t)] for t in range(cfg.num_targets))
+
+def test_normality_blocks_4th_play():
+    obs = make_combat_obs(hand=[make_card()], powers=[make_power("Normality")], cards_played_this_turn=3)
+    assert not any(get_legal_action_mask(obs)[cfg.play_card_index(0, t)] for t in range(cfg.num_targets))
+
+def test_normality_allows_3rd_play():
+    obs = make_combat_obs(hand=[make_card()], powers=[make_power("Normality")], cards_played_this_turn=2)
+    assert get_legal_action_mask(obs)[cfg.play_card_index(0, 1)]
+
+def test_normality_missing_field_is_fail_safe():
+    obs = make_combat_obs(hand=[make_card()], powers=[make_power("Normality")])
+    del obs["combat_state"]["cards_played_this_turn"]
+    assert not any(get_legal_action_mask(obs)[cfg.play_card_index(0, t)] for t in range(cfg.num_targets))
+
+def test_entangled_blocks_attacks():
+    obs = make_combat_obs(hand=[make_card(type="ATTACK")], powers=[make_power("Entangled")])
+    assert not any(get_legal_action_mask(obs)[cfg.play_card_index(0, t)] for t in range(cfg.num_targets))
+
+def test_entangled_allows_skills():
+    obs = make_combat_obs(hand=[make_card(type="SKILL", has_target=False)], powers=[make_power("Entangled")])
+    assert get_legal_action_mask(obs)[cfg.play_card_index(0, cfg.NO_TARGET)]
+
+def test_grand_finale_illegal_with_nonempty_draw():
+    card = {"id": "Grand Finale", "type": "ATTACK", "cost": 0, "has_target": False}
+    obs = make_combat_obs(hand=[card], draw_pile=[make_card()])
+    assert not get_legal_action_mask(obs)[cfg.play_card_index(0, cfg.NO_TARGET)]
+
+def test_grand_finale_legal_with_empty_draw():
+    card = {"id": "Grand Finale", "type": "ATTACK", "cost": 0, "has_target": False}
+    obs = make_combat_obs(hand=[card], draw_pile=[])
+    assert get_legal_action_mask(obs)[cfg.play_card_index(0, cfg.NO_TARGET)]
+
+def test_status_illegal_without_medical_kit():
+    obs = make_combat_obs(hand=[make_card(id="Slimed", type="STATUS", has_target=False)])
+    assert not get_legal_action_mask(obs)[cfg.play_card_index(0, cfg.NO_TARGET)]
+
+def test_status_legal_with_medical_kit():
+    obs = make_combat_obs(hand=[make_card(id="Slimed", type="STATUS", has_target=False)],
+                          relics=[make_relic("Medical Kit")])
+    assert get_legal_action_mask(obs)[cfg.play_card_index(0, cfg.NO_TARGET)]
+
+def test_boss_relic_skip_requires_skip_command():
+    base = {"screen_type": "BOSS_REWARD",
+            "screen_state": {"relics": [make_relic()]},
+            "gold": 99, "keys": {"ruby": False}, "relics": [], "potions": []}
+    with_skip = {**base, "available_commands": ["choose", "skip"]}
+    without_skip = {**base, "available_commands": ["choose"]}
+    assert get_legal_action_mask(with_skip)[cfg.boss_relic_skip_index]
+    assert not get_legal_action_mask(without_skip)[cfg.boss_relic_skip_index]
+
+def test_sozu_blocks_potion_reward():
+    obs = {"screen_type": "COMBAT_REWARD",
+           "screen_state": {"rewards": [{"reward_type": "GOLD"}, {"reward_type": "POTION"}, {"reward_type": "CARD"}]},
+           "available_commands": ["choose", "proceed"],
+           "gold": 99, "keys": {"ruby": False},
+           "relics": [make_relic("Sozu")], "potions": []}
+    mask = get_legal_action_mask(obs)
+    assert mask[cfg.combat_reward_index(0)]
+    assert not mask[cfg.combat_reward_index(1)]
+    assert mask[cfg.combat_reward_index(2)]
+
+def test_campfire_recall_blocked_when_ruby_held():
+    def make_rest(ruby):
+        return {"screen_type": "REST",
+                "screen_state": {"rest_options": ["rest", "smith", "recall"]},
+                "available_commands": ["choose"],
+                "gold": 99, "keys": {"ruby": ruby}, "relics": [], "potions": []}
+    assert get_legal_action_mask(make_rest(False))[cfg.campfire_recall_index()]
+    assert not get_legal_action_mask(make_rest(True))[cfg.campfire_recall_index()]
+Run: pytest tests/unit/test_action_mask.py -v
+Expected: Some pass, some fail. Record which fail — those are your fix targets for Unit 2.
+
+UNIT 2 — Fix action_mask.py until Unit 1 is GREEN
+File: spirezero/action_mask.py
+The only change needed to make all Unit 1 tests pass:
+In _mask_combat, find the Normality block:
+python# CURRENT (broken):
+if normality_active:
+    if isinstance(cards_played_this_turn, int):
+        normality_limit_reached = cards_played_this_turn >= 3
+    else:
+        normality_limit_reached = True
+This is actually correct already. The real issue is the fallthrough: cards_played_this_turn may be absent from combat_state entirely when the engine patch isn't deployed. Confirm the field is read from combat.get("cards_played_this_turn") — if it returns None, and Normality is active, normality_limit_reached must be True.
+Verify the current code handles this. If not, patch it to:
+pythoncards_played_this_turn = combat.get("cards_played_this_turn")
+normality_limit_reached = False
+if normality_active:
+    normality_limit_reached = not isinstance(cards_played_this_turn, int) or cards_played_this_turn >= 3
+Run: pytest tests/unit/test_action_mask.py -v — must be ALL GREEN before proceeding.
+
+UNIT 3 — CardsPlayedTracker
+File: spirezero/cards_played_tracker.py (new file)
+pythonfrom __future__ import annotations
+from typing import Any
+
+class CardsPlayedTracker:
+    def __init__(self):
+        self._in_combat = False
+        self._turn = None
+        self._count = 0
+        self._prev_hand_size = None
+        self._uncertain = False
+
+    def reset(self):
+        self.__init__()
+
+    def update(self, obs_v1: dict, *, action_was_play: bool = False):
+        combat = obs_v1.get("combat_state")
+        if not isinstance(combat, dict):
+            self.reset()
+            return
+        turn = combat.get("turn")
+        hand_size = len(combat.get("hand") or [])
+        if not self._in_combat:
+            self._in_combat = True
+            self._turn = turn
+            self._count = 0
+            self._prev_hand_size = hand_size
+            self._uncertain = False
+            return
+        if turn != self._turn:
+            self._turn = turn
+            self._count = 0
+            self._prev_hand_size = hand_size
+            self._uncertain = False
+            return
+        if action_was_play:
+            if self._prev_hand_size is not None and hand_size < self._prev_hand_size:
+                self._count += 1
+                self._uncertain = False
+            else:
+                self._uncertain = True
+        self._prev_hand_size = hand_size
+
+    def get_count(self, *, normality_active: bool) -> int:
+        if normality_active and self._uncertain:
+            return 3
+        return self._count
+Test file: tests/unit/test_cards_played_tracker.py
+pythonfrom spirezero.cards_played_tracker import CardsPlayedTracker
+from tests.conftest import make_combat_obs, make_card
+
+def _obs(hand_size, turn=1, cards_played=0):
+    obs = make_combat_obs(hand=[make_card()] * hand_size)
+    obs["combat_state"]["turn"] = turn
+    obs["combat_state"]["cards_played_this_turn"] = cards_played
+    return obs
+
+def test_increments_when_hand_shrinks():
+    t = CardsPlayedTracker()
+    t.update(_obs(3))
+    t.update(_obs(2), action_was_play=True)
+    assert t.get_count(normality_active=False) == 1
+
+def test_resets_on_turn_change():
+    t = CardsPlayedTracker()
+    t.update(_obs(3, turn=1))
+    t.update(_obs(2, turn=1), action_was_play=True)
+    assert t.get_count(normality_active=False) == 1
+    t.update(_obs(5, turn=2))
+    assert t.get_count(normality_active=False) == 0
+
+def test_uncertain_clamps_under_normality():
+    t = CardsPlayedTracker()
+    t.update(_obs(2))
+    t.update(_obs(2), action_was_play=True)  # hand didn't shrink
+    assert t.get_count(normality_active=True) == 3
+    assert t.get_count(normality_active=False) == 0
+
+def test_resets_on_combat_exit():
+    t = CardsPlayedTracker()
+    t.update(_obs(2))
+    t.update({"screen_type": "MAP", "screen_state": {}})
+    assert not t._in_combat
+Run: pytest tests/unit/test_cards_played_tracker.py -v — must be GREEN.
+
+UNIT 4 — Wire tracker into CommModController
+File: spirezero/commmod_controller.py
+Change 1 — __init__, add:
+pythonfrom spirezero.cards_played_tracker import CardsPlayedTracker
+self._cards_played_tracker = CardsPlayedTracker()
+self._last_action_was_play = False
+Change 2 — send_command, add at the top:
+pythonself._last_action_was_play = str(command).strip().upper().startswith("PLAY")
+Change 3 — Replace the entire prepare_obs_v1 method:
+pythondef prepare_obs_v1(self, message):
+    if not bool(message.get("in_game", False)):
+        self._cards_played_tracker.reset()
+        return None
+    game_state = message.get("game_state")
+    if not isinstance(game_state, dict):
+        return None
+
+    available_commands = message.get("available_commands") or []
+    game_state["available_commands"] = available_commands
+
+    combat_state = game_state.get("combat_state")
+    if isinstance(combat_state, dict):
+        engine_value = combat_state.get("cards_played_this_turn")
+        self._cards_played_tracker.update(game_state, action_was_play=self._last_action_was_play)
+        if not isinstance(engine_value, int):
+            # Engine patch absent — use tracker fallback
+            powers = (combat_state.get("player") or {}).get("powers") or []
+            hand = combat_state.get("hand") or []
+            normality_active = (
+                any(str(p.get("id", "")).lower() == "normality" for p in powers if isinstance(p, dict))
+                or any(str(c.get("id", "")) == "Normality" for c in hand if isinstance(c, dict))
+            )
+            combat_state["cards_played_this_turn"] = self._cards_played_tracker.get_count(
+                normality_active=normality_active
+            )
+    else:
+        self._cards_played_tracker.reset()
+
+    self._last_action_was_play = False
+    return game_state
+Test: pytest tests/unit/test_action_mask.py tests/unit/test_cards_played_tracker.py -v — all GREEN.
+
+UNIT 5 — Decompose fixtures.py
+File: spirezero/obs_filter.py (new file)
+Extract these functions OUT of fixtures.py into the new file. Do not change their behavior — just move and de-duplicate:
+
+filter_strict_obs_v1
+filter_actionable_obs_v1
+_strip_volatile
+_VOLATILE_KEYS
+
+Then in fixtures.py, replace the inline definitions with:
+pythonfrom spirezero.obs_filter import (
+    filter_strict_obs_v1, filter_actionable_obs_v1,
+    _strip_volatile, _VOLATILE_KEYS,
+)
+Fix the variable shadowing — rename all inner out_relics / out_cards / out_potions occurrences inside filter_strict_obs_v1 to be unique per scope (e.g. shop_out_cards, top_level_out_relics).
+Test file: tests/unit/test_fixtures.py
+pythonfrom spirezero.fixtures import normalize_and_hash
+from spirezero.obs_filter import filter_strict_obs_v1
+from tests.conftest import make_combat_obs, make_card
+
+def test_same_obs_same_hash():
+    obs = make_combat_obs()
+    assert normalize_and_hash(obs) == normalize_and_hash(obs)
+
+def test_different_energy_different_hash():
+    assert normalize_and_hash(make_combat_obs(energy=3)) != normalize_and_hash(make_combat_obs(energy=2))
+
+def test_seed_count_does_not_affect_hash():
+    obs1 = make_combat_obs()
+    obs2 = {**make_combat_obs(), "seed_count_card": 9999}
+    assert normalize_and_hash(obs1) == normalize_and_hash(obs2)
+
+def test_uuid_in_hand_does_not_affect_hash():
+    obs1 = make_combat_obs(hand=[make_card()])
+    obs2 = make_combat_obs(hand=[{**make_card(), "uuid": "abc-123"}])
+    assert normalize_and_hash(obs1) == normalize_and_hash(obs2)
+
+def test_filter_preserves_relic_ids():
+    from tests.conftest import make_relic
+    obs = {**make_combat_obs(), "relics": [make_relic("Akabeko"), make_relic("Burning Blood")]}
+    filtered = filter_strict_obs_v1(obs)
+    assert [r["id"] for r in filtered["relics"]] == ["Akabeko", "Burning Blood"]
+
+def test_filter_sorts_relics():
+    from tests.conftest import make_relic
+    obs = {**make_combat_obs(), "relics": [make_relic("Burning Blood"), make_relic("Akabeko")]}
+    filtered = filter_strict_obs_v1(obs)
+    ids = [r["id"] for r in filtered["relics"]]
+    assert ids == sorted(ids, key=str.lower)
+Run: pytest tests/unit/test_fixtures.py -v — GREEN.
+
+UNIT 6 — Fix windows_job.py
+File: spirezero/windows_job.py
+One line change:
+python# REMOVE:
+LPVOID = wintypes.LPVOID
+# ADD:
+LPVOID = ctypes.c_void_p
+Test:
+python# tests/unit/test_windows_job.py
+import sys, pytest
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
+def test_windows_job_import():
+    from spirezero.windows_job import WindowsJob
+    assert WindowsJob is not None
+
+def test_windows_job_module_syntax():
+    # Parses on all platforms
+    import ast, pathlib
+    src = pathlib.Path("spirezero/windows_job.py").read_text()
+    ast.parse(src)  # raises SyntaxError if broken
+Run: pytest tests/unit/test_windows_job.py -v — GREEN.
+
+UNIT 7 — Fix commmod_entrypoint.py argv handling
+File: commmod_entrypoint.py
+pythonfrom __future__ import annotations
+import asyncio, sys
+from pathlib import Path
+
+def main() -> None:
+    root = Path(__file__).resolve().parent
+    sys.path.insert(0, str(root))
+    steps = int(sys.argv[1]) if len(sys.argv) > 1 else 1000
+    from spirezero.commmod_controller import CommModController
+    async def _run():
+        c = CommModController()
+        c.send_command("ready")
+        await c.run_smoke_test(steps=steps)
+    asyncio.run(_run())
+
+if __name__ == "__main__":
+    main()
+Test: python commmod_entrypoint.py --help 2>&1 || python -c "import commmod_entrypoint; print('OK')" — no crash on import.
+
+UNIT 8 — Rename conquer_env.py
+Files: rename spirezero/conquer_env.py → spirezero/sim_factory.py, update content:
+python"""
+Simulator factory backed by sts_lightspeed (C++ engine).
+NOTE: Despite the historical name 'conquer_env', the actual backend
+is sts_lightspeed, not conquer-the-spire. These are different projects.
+"""
+from __future__ import annotations
+from spirezero.lightspeed_env import LightspeedSimEnv
+from spirezero.sim_env import SimEnv
+from typing import Any
+
+def make_sim(**kwargs: Any) -> SimEnv:
+    return LightspeedSimEnv(**kwargs)
+
+# Back-compat alias — remove after all scripts updated
+ConquerSimEnv = LightspeedSimEnv
+Update spirezero/__init__.py:
+pythonfrom spirezero.sim_factory import make_sim
+# keep old import working during transition:
+try:
+    from spirezero.sim_factory import ConquerSimEnv
+except ImportError:
+    pass
+Update STS_SIM_FACTORY references in all scripts from spirezero.conquer_env:make_sim → spirezero.sim_factory:make_sim.
+Test: python -c "from spirezero.sim_factory import make_sim; print('OK')" — GREEN.
+
+UNIT 9 — available_commands precondition guard
+File: spirezero/action_mask.py
+Add at the top of get_legal_action_mask:
+pythondef get_legal_action_mask(obs_v1: dict) -> np.ndarray:
+    if "available_commands" not in obs_v1:
+        raise ValueError(
+            "obs_v1 missing 'available_commands'. "
+            "Inject via CommModController.prepare_obs_v1() or set to [] explicitly."
+        )
+Test — add to test_action_mask.py:
+pythondef test_missing_available_commands_raises():
+    import pytest
+    obs = make_combat_obs()
+    del obs["available_commands"]
+    with pytest.raises(ValueError, match="available_commands"):
+        get_legal_action_mask(obs)
+Run: pytest tests/unit/test_action_mask.py -v — still all GREEN including new test.
+
+UNIT 10 — Episode boundary on LightspeedSimEnv
+File: spirezero/lightspeed_env.py
+Add to LightspeedSimEnv:
+pythondef is_terminal(self, obs_v1: dict) -> bool:
+    return str(obs_v1.get("screen_type", "")).upper() in {"GAME_OVER", "COMPLETE", "VICTORY"}
+
+def reset(self, *, seed: int, character_class: str, ascension: int) -> dict:
+    self._last_seed = seed
+    self._last_class = character_class
+    self._last_ascension = ascension
+    # ... existing reset body unchanged ...
+
+def reset_same_seed(self) -> dict:
+    if not hasattr(self, "_last_seed"):
+        raise RuntimeError("No prior reset() call to replay.")
+    return self.reset(seed=self._last_seed, character_class=self._last_class,
+                      ascension=self._last_ascension)
+Test — add to tests/unit/test_sim_env.py (new file):
+pythonfrom spirezero.lightspeed_env import LightspeedSimEnv
+
+def test_is_terminal_game_over():
+    env = LightspeedSimEnv()
+    assert env.is_terminal({"screen_type": "GAME_OVER"})
+
+def test_is_terminal_false_in_combat():
+    env = LightspeedSimEnv()
+    assert not env.is_terminal({"screen_type": "NONE", "combat_state": {}})
+
+def test_is_terminal_false_on_map():
+    env = LightspeedSimEnv()
+    assert not env.is_terminal({"screen_type": "MAP"})
+Run: pytest tests/unit/test_sim_env.py -v — GREEN (no sim binary needed, these only test is_terminal).
+
+UNIT 11 — Sim CARD_SELECT fix (requires C++ build)
+File: sim_build/lightspeed_core.cpp
+Change 1 — Add helper above Simulator class:
+cppstatic std::string card_select_task_to_string(sts::CardSelectTask task) {
+    switch (task) {
+        case sts::CardSelectTask::ARMAMENTS:    return "ARMAMENTS";
+        case sts::CardSelectTask::DISCOVERY:    return "DISCOVERY";
+        case sts::CardSelectTask::EXHAUST_CARD: return "EXHAUST_CARD";
+        case sts::CardSelectTask::DISCARD_CARD: return "DISCARD_CARD";
+        default:                                return "GENERIC";
+    }
+}
+Change 2 — In build_hand_select_state_dict, add task name to output:
+cppss["card_select_task"] = card_select_task_to_string(bc.cardSelectInfo.cardSelectTask);
+Change 3 — In get_state_dict, replace the existing TODO comment block:
+cpp// OLD:
+} else {
+    d["screen_type"] = "HAND_SELECT";
+    d["screen_state"] = build_hand_select_state_dict(*bc_);
+}
+
+// Replace the whole if/else for CARD_SELECT in get_state_dict so that
+// any non-DISCOVERY task routes to HAND_SELECT:
+if (task == sts::CardSelectTask::DISCOVERY) {
+    // unchanged discovery block
+} else {
+    d["screen_type"] = "HAND_SELECT";
+    d["screen_state"] = build_hand_select_state_dict(*bc_);
+}
+Build: pip install -e . --no-build-isolation
+Test — add to tests/integration/test_sim_smoke.py:
+pythonimport pytest
+try:
+    import lightspeed_core
+    HAS_SIM = True
+except ImportError:
+    HAS_SIM = False
+
+@pytest.mark.skipif(not HAS_SIM, reason="lightspeed_core not built")
+def test_sim_boots_and_returns_state():
+    sim = lightspeed_core.Simulator(8200308523772694147, "IRONCLAD", 0, auto_resolve_neow=True)
+    state = sim.get_state_dict()
+    assert state["gold"] > 0
+    assert state["class"] == "IRONCLAD"
+    assert "screen_type" in state
+
+@pytest.mark.skipif(not HAS_SIM, reason="lightspeed_core not built")
+@pytest.mark.parametrize("char", ["IRONCLAD", "SILENT", "DEFECT", "WATCHER"])
+def test_all_characters_boot(char):
+    sim = lightspeed_core.Simulator(8200308523772694147, char, 0, auto_resolve_neow=True)
+    state = sim.get_state_dict()
+    assert state["class"].upper() == char
+    assert state["gold"] > 0
+Run: pytest tests/integration/test_sim_smoke.py -v
+
+UNIT 12 — Remove Neow hardcoded side effects (requires C++ build)
+File: sim_build/lightspeed_core.cpp
+In the auto_resolve_neow constructor block, delete exactly these lines:
+cppif (gc_.gold == 99) {
+    gc_.gold = 119;
+}
+if (gc_.potionCapacity == 0) {
+    gc_.potionCapacity = 3;
+}
+if (gc_.potions[0] == sts::Potion::EMPTY_POTION_SLOT) {
+    gc_.potions[0] = sts::Potion::WEAK_POTION;
+    gc_.potionCount = 1;
+}
+```
+
+Trust the engine state after the three `step(kEventOffset)` calls.
+
+**Build:** `pip install -e . --no-build-isolation`
+
+**Test:** Re-run `pytest tests/integration/test_sim_smoke.py -v` — must still pass. The gold/hp values will now come from the actual Neow resolution rather than hardcoded values, so `assert state["gold"] > 0` is the right check (not `== 119`).
+
+---
+
+## Full run order and gate check
+```
+pytest tests/unit/test_action_mask.py          # Unit 1+2: GREEN
+pytest tests/unit/test_cards_played_tracker.py # Unit 3: GREEN
+pytest tests/unit/test_fixtures.py             # Unit 5: GREEN
+pytest tests/unit/test_windows_job.py          # Unit 6: GREEN
+pytest tests/unit/test_sim_env.py              # Unit 10: GREEN
+pytest tests/integration/test_sim_smoke.py     # Units 11+12: GREEN (needs build)
+pytest tests/ -v                               # Everything: GREEN
+Do not proceed to simulator training data collection until pytest tests/ -v is fully GREEN.

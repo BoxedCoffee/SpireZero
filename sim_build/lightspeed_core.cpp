@@ -430,23 +430,7 @@ public:
                 }
             }
 
-            if (gc_.gold == 99) {
-                gc_.gold = 119;
-            }
-            if (gc_.potionCapacity == 0) {
-                gc_.potionCapacity = 3;
-            }
-            if (gc_.potionCount == 0 && gc_.potions[0] == sts::Potion::EMPTY_POTION_SLOT) {
-                gc_.potions[0] = sts::Potion::WEAK_POTION;
-                gc_.potionCount = 1;
-            }
-
             sync_battle_state();
-
-            gc_.floorNum = 2;
-            gc_.curRoom = sts::Room::MONSTER;
-            gc_.monsterListOffset = 2;
-            neow_lament_remaining_ = 0;
         } else {
             sync_battle_state();
         }
@@ -1306,15 +1290,46 @@ private:
     py::list build_available_commands() const {
         py::list cmds;
         if (gc_.screenState == sts::ScreenState::BOSS_RELIC_REWARDS) {
+            cmds.append("choose");
             cmds.append("skip");
         }
         if (gc_.screenState == sts::ScreenState::REWARDS) {
+            cmds.append("choose");
             cmds.append("proceed");
             cmds.append("confirm");
         }
         if (gc_.screenState == sts::ScreenState::BATTLE) {
+            cmds.append("play");
             cmds.append("end");
         }
+        if (gc_.screenState == sts::ScreenState::CARD_SELECT) {
+            cmds.append("choose");
+            if (bc_ && bc_->inputState == sts::InputState::CARD_SELECT && bc_->cardSelectInfo.canPickZero) {
+                cmds.append("cancel");
+            }
+            if (grid_confirm_up_) {
+                cmds.append("confirm");
+            }
+        }
+        if (gc_.screenState == sts::ScreenState::MAP_SCREEN) {
+            cmds.append("choose");
+            cmds.append("return");
+        }
+        if (gc_.screenState == sts::ScreenState::EVENT_SCREEN) {
+            cmds.append("choose");
+        }
+        if (gc_.screenState == sts::ScreenState::SHOP_ROOM) {
+            cmds.append("choose");
+            cmds.append("leave");
+        }
+        if (gc_.screenState == sts::ScreenState::REST_ROOM) {
+            cmds.append("choose");
+            if (campfire_proceed_pending_) {
+                cmds.append("proceed");
+                cmds.append("confirm");
+            }
+        }
+        cmds.append("state");
         return cmds;
     }
 
@@ -1654,6 +1669,11 @@ private:
             // a two-step reward-list -> card-select flow like CommunicationMod.
 
         } else if (gc_.screenState == sts::ScreenState::CARD_SELECT) {
+            if (gc_.info.toSelectCount != 1) {
+                throw std::runtime_error(
+                    "unsupported CARD_SELECT: toSelectCount=" + std::to_string(gc_.info.toSelectCount)
+                );
+            }
             py::list cards;
             for (int i = 0; i < gc_.info.toSelectCards.size(); ++i) {
                 py::dict c;

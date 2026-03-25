@@ -241,6 +241,12 @@ def get_legal_action_mask(obs_v1: dict[str, Any]) -> np.ndarray:
     This function is compatible with raw dicts (preferred for speed).
     """
 
+    if "available_commands" not in obs_v1:
+        raise ValueError(
+            "obs_v1 missing 'available_commands'. Inject via CommModController.prepare_obs_v1() "
+            "or set it explicitly."
+        )
+
     cfg = DEFAULT_ACTION_SPACE_CONFIG
     mask = np.zeros(cfg.size, dtype=np.bool_)
 
