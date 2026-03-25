@@ -1,0 +1,1591 @@
+What's Actually Great
+Action space design is excellent. ActionSpaceConfig using a frozen dataclass with __post_init__ computing all offsets deterministically is clean and correct. The fixed-segment flat action space with explicit maxima is the right call for RL — variable-length spaces cause training instability. The NO_TARGET=0 sentinel with target indices offset by 1 is a smart encoding that avoids special-casing no-target cards.
+The masker is defensively correct. Fail-safe policy of "unknown = illegal" is exactly right. The Normality handling (checking both power AND curse-in-hand) covers the edge case where the curse hasn't resolved into a power yet. Grand Finale, Clash, and SignatureMove getting special-cased in _card_can_play shows genuine game knowledge rather than naive energy-only checking. The Sozu potion reward masking is a detail most implementations miss.
+The parity/fixture architecture is well thought out. Preferring seeded trajectory fixtures over reset-to-obs fixtures is a mature decision — the LOG.md explanation of why is correct (hidden RNG state, queued actions). The normalize_and_hash pipeline with filter_strict_obs_v1 stripping volatile fields before hashing is the right approach.
+lightspeed_core.cpp is surprisingly complete. The pybind11 binding is doing real work: proper canUse evaluation per-target for is_playable, sorted power lists with the ensure_before stabilization for Strength/Flex and Dexterity/DexLoss ordering, the Armaments CARD_SELECT remapping to only show upgradeable cards, the Discovery sorted-by-ID determinism. These are correctness details that would cause silent parity failures if missed.
+CommModController is robust. The stall detection via hash repeat count, recovery command fallback chain, and the pending step pattern for pairing obs→action→next_obs correctly handles the asynchronous CommunicationMod protocol. The _prefer_non_skip_neow logic preventing the agent from skipping Neow during smoke testing is pragmatic.
+
+Real Problems
+1. The cards_played_this_turn Fallback is Dangerous and Half-Done
+In commmod_controller.py:
+pythonif "cards_played_this_turn" not in combat_state or not isinstance(
+    combat_state.get("cards_played_this_turn"), int
+):
+    combat_state["cards_played_this_turn"] = 3
+This hardcodes 3 (fail-safe) when the field is missing — which means every turn under Normality, until the patch is deployed, the agent is being told it's already at the limit before playing a single card. That's not a safety net, it's actively broken behavior that will generate terrible training data. The CARDS_PLAYED_THIS_TURN_STRATEGY.md doc describes a proper controller-side counter but none of it is implemented. The fallback was supposed to be temporary scaffolding but it's the only implementation. If you're collecting real game traces right now, every Normality encounter in those logs is corrupted training data.
+2. filter_strict_obs_v1 Has a Scoping Bug
+In fixtures.py, inside filter_strict_obs_v1, there are multiple redefinitions of the same variable name in the same function scope:
+pythonout_relics: list[JsonDict] = []   # line ~450, for shop relics
+# ... much later ...
+out_relics: list[JsonDict] = []   # line ~520, for top-level relics
+Python doesn't have block scoping so this is just mutation risk — the inner shop section reassigns out_relics and then the outer out["relics"] = out_relics will correctly pick up the last assignment, but only by accident. This is a latent bug waiting to trigger if someone reorganizes the function. The out_cards, out_potions, out_monsters pattern is repeated throughout with the same shadowing risk. This function is ~300 lines and needs decomposition.
+3. The Simulator's CARD_REWARD Two-Step Is Architecturally Mismatched
+CommunicationMod presents COMBAT_REWARD → CARD_REWARD as two separate screens. The C++ simulator in lightspeed_core.cpp implements card_reward_open_ as a manual overlay state on top of REWARDS. This means when the parity harness compares Java (CommMod) obs to C++ obs during card reward selection, it's comparing states where Java shows CARD_REWARD with actual card IDs visible and the C++ sim shows... also CARD_REWARD but the card IDs can differ because gc_.info.rewardsContainer.cardRewards[i] is a simulator-generated reward pool, not the real game's RNG output.
+The verify_trajectories.py patches around this with _maybe_override_card_reward, but this only works when next_obs_v1 snapshots are embedded. Without snapshots (STS_TRAJ_INCLUDE_NEXT=0), card reward parity silently breaks. This is a deeper architectural issue: the sim's card reward RNG needs to be seeded to match real StS, which is why shop_card_rng_offset and shop_card_rng_advance exist as constructor params — but there's no equivalent for non-shop card rewards.
+4. normalize_and_hash Strips seed_count_* Fields Inconsistently
+Look at _VOLATILE_KEYS:
+python_VOLATILE_KEYS: frozenset[str] = frozenset({
+    ...
+    "seed_count_ai",
+    "seed_count_card",
+    ...
+})
+These are stripped from the hash. But in filter_strict_obs_v1, the seed counts are explicitly kept:
+pythonfor k in (
+    "seed_count_neow",
+    "seed_count_misc",
+    ...
+):
+    v = obs_v1.get(k)
+    if isinstance(v, int):
+        out[k] = v
+So filter_strict_obs_v1 adds them, then _strip_volatile (called inside normalize_and_hash) removes them. The round-trip is: filter → strip → hash. So they don't end up in the hash at all. Fine. But filter_strict_obs_v1 is also used standalone in parity failure dumps, where you DO want seed counts visible for debugging. The semantics of the function are muddied — is it "what goes into the hash" or "what's useful for debugging"? These should be two separate functions with explicit contracts.
+5. lightspeed_core.cpp Has Multiple TODO Blocks That Silently Misfire
+cpp// TODO: Map reward claiming to the obs_v1 action space. sts_lightspeed's REWARDS state
+// uses GameAction to directly pick a card within a card reward, rather than presenting
+// a two-step reward-list -> card-select flow like CommunicationMod.
+cpp// TODO: Properly map CARD_SELECT semantics (including multi-select + confirm) to obs_v1.
+cpp// TODO: Map remaining non-combat screens to obs_v1 screen_state.
+These aren't minor gaps. The CARD_SELECT TODO means any multi-card select (Watcher's Establishment, Headbutt, Armaments+, etc.) falls through to the else branch and returns an empty screen_state. The masker will then produce an empty legal action set for GRID in the sim, which triggers the stall recovery path. This means the parity harness will desync on any combat that involves a multi-card selection, without any obvious error — it just looks like a stall. For A20H Watcher specifically, this is a critical gap.
+6. The action_mask.py SHOP_ROOM vs SHOP_SCREEN Split Is Fragile
+The sim exposes SHOP_ROOM as the ante-room before entering the shop. The masker handles SHOP_SCREEN for actual purchasing. But in lightspeed_env.py's _synthesize_available_commands, SHOP_ROOM gets "leave" instead of "choose" for entering the shop — while in lightspeed_core.cpp, SHOP_ROOM with shop_open_=false has choice_list = ["shop"]. The masker's SHOP_SCREEN path hits _mask_shop and the fallthrough for unknown screens hits _mask_generic_choose. These are two different code paths handling the same situation depending on whether you're in CommMod or sim. There's no test confirming they produce the same mask, which is a parity gap.
+7. The parity_controller.py Neow Handling Is Brittle
+pythonauto_resolve_neow = os.environ.get("STS_AUTO_RESOLVE_NEOW", "1")
+In lightspeed_env.py, auto_resolve_neow=True by default fast-forwards through Neow with hardcoded side effects (gold=119, potion=WEAK_POTION if empty). But the parity harness sets STS_AUTO_RESOLVE_NEOW=0 and steps through Neow manually. The issue: when auto_resolve_neow=True in the sim, it explicitly sets gc_.gold = 119 and gc_.potions[0] = WEAK_POTION — these are hardcoded for Ironclad's default Neow outcome and will be wrong for any other Neow bonus or character. This is a latent correctness bug for any non-default Neow resolution path when using the sim in auto-resolve mode.
+8. There Is No Test Suite
+This is the most glaring omission for a project at this stage. action_mask.py has complex logic — Normality edge cases, Entangled, Grand Finale, Clash, SignatureMove, Sozu, campfire recall/ruby key — none of it has unit tests. A single bad refactor silently produces incorrect masks, which poisons training data without any error. Given that the fixture system exists, at minimum there should be property tests running the masker against saved fixtures and confirming the taken action is always in the legal set.
+
+Design-Level Concerns
+The available_commands injection pattern is error-prone. The masker requires available_commands to be injected into obs_v1 by the controller before calling get_legal_action_mask. This is a mutable side-effect on the game state dict and the contract is only documented in OBS_V1_REQUIRED_FIELDS.md. If someone calls get_legal_action_mask directly on a raw CommMod state without going through prepare_obs_v1, boss relic skip will never be legal. This should either be a parameter to the masker or the masker should document the precondition in code via an assertion.
+lightspeed_core.cpp handles player loss by resetting to a new run. This is correct for smoke testing but wrong for training — you want the episode to terminate and return a terminal observation, not silently restart. The GAME_OVER → proceed → new game flow means the training loop can't distinguish episode boundaries from mid-game state transitions without special-casing the screen_type. The sim env wrapper doesn't do this.
+conquer_env.py is a one-line alias. The file exists solely to provide make_sim as an alias for LightspeedSimEnv. This creates confusion — the master plan recommends conquer-the-spire as the simulator, but the actual sim is sts_lightspeed (a different C++ project). conquer_env.py importing from lightspeed_env.py under the name ConquerSimEnv is misleading and will confuse anyone onboarding.
+windows_job.py uses LPVOID as a type alias for wintypes.LPVOID but that type doesn't exist in the standard ctypes.wintypes module. This will raise AttributeError on import on some Python/Windows versions. Should be ctypes.c_void_p.
+commmod_entrypoint.py eats the steps argument. The main() in commmod_entrypoint.py calls asyncio.run(_main()) which calls int(sys.argv[1]) if len(sys.argv) > 1 else 1000. The entrypoint file reads sys.argv[1] but _main() also reads sys.argv[1]. When called as python commmod_entrypoint.py 1000, this works. But configure_communicationmod writes python -u <path> 1000 — if entrypoint adds any arg parsing of its own later, sys.argv will break silently.
+
+Summary Table
+AreaGradeNoteAction space designACorrect, stable, well-documentedAction maskerB+Correct but no tests; SHOP_ROOM split fragileCommunicationMod controllerBStall detection good; Normality fallback is brokenC++ simulator bindingBImpressive scope; CARD_SELECT/multi-select TODOs are blocking for WatcherParity/fixture systemB+Architecture is right; seeded traj approach is correctfixtures.pyC+300-line function with shadowed vars; dual-purpose semanticsTest coverageFNoneNeow handling in simCHardcoded side effects will break non-default pathsDocumentation/planningALOG.md + master plan is genuinely excellent
+The bones of this project are strong. The planning docs are unusually good — the decision to lock in seeded trajectory fixtures over reset-to-obs is the kind of call that saves months of debugging later. But you're at a stage where the gaps (no tests, Normality counter broken, Watcher CARD_SELECT missing, card reward RNG mismatch) will start compounding into garbage training data if you start collecting at scale before fixing them. The fixture system existing is your best asset — lean on it hard before training begins.There has been zero training done until the simulator is good enough; the idea for this is to create a headless sim that can then train models later; given that info i want you to make detailed, precise step by step plans for getting this project corrected and more robust/efficent4:16 AMArchitected prioritized roadmap for simulator robustness and training readinessArchitected prioritized roadmap for simulator robustness and training readinessThis is going to be long. I'll organize by phase with hard dependencies called out explicitly, so nothing is built on a broken foundation.
+
+Phase 0 — Test Infrastructure (Do This First, Nothing Else Until Done)
+Rationale: Every fix after this needs a way to verify it didn't break something else. Without tests you're flying blind. This phase has zero dependencies on anything else.
+
+Step 0.1 — Create the test directory structure
+tests/
+    __init__.py
+    conftest.py
+    unit/
+        __init__.py
+        test_action_mask.py
+        test_fixtures.py
+        test_commmod_controller.py
+    integration/
+        __init__.py
+        test_sim_smoke.py
+        test_parity_harness.py
+Add to requirements.txt:
+numpy>=1.26
+pytest>=8.0
+pytest-asyncio>=0.23
+
+Step 0.2 — Write conftest.py with canonical fixture factories
+These are shared builders every test will use. Being precise about what "a valid obs_v1" looks like prevents tests from diverging from real CommMod output.
+python# tests/conftest.py
+import pytest
+from typing import Any
+
+def make_combat_obs(
+    *,
+    hand=None,
+    energy=3,
+    monsters=None,
+    powers=None,
+    potions=None,
+    relics=None,
+    cards_played_this_turn=0,
+    available_commands=None,
+    draw_pile=None,
+) -> dict:
+    hand = hand or []
+    monsters = monsters or [make_monster()]
+    powers = powers or []
+    potions = potions or []
+    relics = relics or []
+    draw_pile = draw_pile or []
+    available_commands = available_commands or ["end", "play", "state"]
+    return {
+        "screen_type": "NONE",
+        "screen_state": {},
+        "available_commands": available_commands,
+        "gold": 99,
+        "current_hp": 70,
+        "max_hp": 80,
+        "keys": {"ruby": False, "emerald": False, "sapphire": False},
+        "relics": relics,
+        "potions": potions,
+        "deck": [],
+        "combat_state": {
+            "turn": 1,
+            "cards_played_this_turn": cards_played_this_turn,
+            "player": {
+                "energy": energy,
+                "current_hp": 70,
+                "max_hp": 80,
+                "block": 0,
+                "powers": powers,
+            },
+            "hand": hand,
+            "draw_pile": draw_pile,
+            "discard_pile": [],
+            "exhaust_pile": [],
+            "monsters": monsters,
+        },
+    }
+
+def make_card(
+    id="Strike_R",
+    type="ATTACK",
+    cost=1,
+    has_target=True,
+    is_playable=True,
+) -> dict:
+    return {
+        "id": id,
+        "type": type,
+        "cost": cost,
+        "has_target": has_target,
+        "is_playable": is_playable,
+    }
+
+def make_monster(
+    id="SpikeSlime_S",
+    current_hp=10,
+    max_hp=10,
+    block=0,
+    is_gone=False,
+    half_dead=False,
+    is_dead=False,
+) -> dict:
+    return {
+        "id": id,
+        "current_hp": current_hp,
+        "max_hp": max_hp,
+        "block": block,
+        "is_gone": is_gone,
+        "half_dead": half_dead,
+        "is_dead": is_dead,
+        "move_id": "ATTACK",
+        "move_base_damage": 5,
+        "move_adjusted_damage": 5,
+        "move_hits": 1,
+        "intent": "ATTACK",
+        "name": "Spike Slime (S)",
+        "powers": [],
+    }
+
+def make_power(id="Strength", amount=1) -> dict:
+    return {"id": id, "amount": amount}
+
+def make_potion(id="FirePotion", can_use=True, can_discard=True, requires_target=True) -> dict:
+    return {"id": id, "can_use": can_use, "can_discard": can_discard, "requires_target": requires_target}
+
+def make_empty_potion_slot() -> dict:
+    return {"id": "EmptyPotionSlot", "can_use": False, "can_discard": False, "requires_target": False}
+
+def make_relic(id="Burning Blood") -> dict:
+    return {"id": id, "counter": -1}
+
+Step 0.3 — Write test_action_mask.py — exhaustive masker coverage
+Write these tests NOW, before touching action_mask.py. They define the correct behavior contract.
+python# tests/unit/test_action_mask.py
+import pytest
+import numpy as np
+from spirezero.action_mask import get_legal_action_mask, DEFAULT_ACTION_SPACE_CONFIG as cfg
+from tests.conftest import (
+    make_combat_obs, make_card, make_monster, make_power, 
+    make_potion, make_empty_potion_slot, make_relic
+)
+
+# ── Combat: basic card play ────────────────────────────────────────────────
+
+class TestCombatCardPlay:
+    def test_single_attack_card_legal_against_alive_monster(self):
+        obs = make_combat_obs(hand=[make_card(has_target=True)])
+        mask = get_legal_action_mask(obs)
+        # hand_idx=0, target_idx=1 (monster 0 = target slot 1)
+        assert mask[cfg.play_card_index(0, 1)]
+
+    def test_no_target_card_uses_NO_TARGET_slot(self):
+        obs = make_combat_obs(hand=[make_card(id="Defend_R", type="SKILL", has_target=False)])
+        mask = get_legal_action_mask(obs)
+        assert mask[cfg.play_card_index(0, cfg.NO_TARGET)]
+        # must NOT be legal with a target
+        assert not mask[cfg.play_card_index(0, 1)]
+
+    def test_unplayable_card_is_illegal(self):
+        obs = make_combat_obs(hand=[make_card(is_playable=False)])
+        mask = get_legal_action_mask(obs)
+        for t in range(cfg.num_targets):
+            assert not mask[cfg.play_card_index(0, t)]
+
+    def test_cost_exceeds_energy_is_illegal_without_is_playable(self):
+        card = {"id": "Bash", "type": "ATTACK", "cost": 2, "has_target": True}
+        obs = make_combat_obs(hand=[card], energy=1)
+        mask = get_legal_action_mask(obs)
+        for t in range(cfg.num_targets):
+            assert not mask[cfg.play_card_index(0, t)]
+
+    def test_end_turn_always_legal_in_combat(self):
+        obs = make_combat_obs(hand=[])
+        mask = get_legal_action_mask(obs)
+        assert mask[cfg.end_turn_index]
+
+    def test_dead_monster_not_targetable(self):
+        obs = make_combat_obs(
+            hand=[make_card(has_target=True)],
+            monsters=[make_monster(is_gone=True)]
+        )
+        mask = get_legal_action_mask(obs)
+        # no valid targets → card not playable
+        assert not mask[cfg.play_card_index(0, 1)]
+
+    def test_half_dead_monster_not_targetable(self):
+        obs = make_combat_obs(
+            hand=[make_card(has_target=True)],
+            monsters=[make_monster(half_dead=True)]
+        )
+        mask = get_legal_action_mask(obs)
+        assert not mask[cfg.play_card_index(0, 1)]
+
+    def test_zero_hp_monster_not_targetable(self):
+        obs = make_combat_obs(
+            hand=[make_card(has_target=True)],
+            monsters=[make_monster(current_hp=0)]
+        )
+        mask = get_legal_action_mask(obs)
+        assert not mask[cfg.play_card_index(0, 1)]
+
+    def test_second_monster_targetable_when_first_is_dead(self):
+        obs = make_combat_obs(
+            hand=[make_card(has_target=True)],
+            monsters=[make_monster(is_gone=True), make_monster()]
+        )
+        mask = get_legal_action_mask(obs)
+        assert not mask[cfg.play_card_index(0, 1)]  # monster 0
+        assert mask[cfg.play_card_index(0, 2)]       # monster 1
+
+# ── Normality ─────────────────────────────────────────────────────────────
+
+class TestNormality:
+    def test_normality_power_blocks_4th_play(self):
+        obs = make_combat_obs(
+            hand=[make_card()],
+            powers=[make_power("Normality")],
+            cards_played_this_turn=3,
+        )
+        mask = get_legal_action_mask(obs)
+        for t in range(cfg.num_targets):
+            assert not mask[cfg.play_card_index(0, t)]
+
+    def test_normality_allows_3rd_play(self):
+        obs = make_combat_obs(
+            hand=[make_card()],
+            powers=[make_power("Normality")],
+            cards_played_this_turn=2,
+        )
+        mask = get_legal_action_mask(obs)
+        assert mask[cfg.play_card_index(0, 1)]
+
+    def test_normality_curse_in_hand_triggers_limit(self):
+        # Normality as a curse card in hand (not yet resolved to power)
+        normality_curse = make_card(id="Normality", type="CURSE", cost=-2, has_target=False, is_playable=False)
+        obs = make_combat_obs(
+            hand=[make_card(), normality_curse],
+            cards_played_this_turn=3,
+        )
+        mask = get_legal_action_mask(obs)
+        assert not mask[cfg.play_card_index(0, 1)]
+
+    def test_normality_missing_field_defaults_to_limit_reached(self):
+        # cards_played_this_turn absent → treat as limit reached
+        obs = make_combat_obs(
+            hand=[make_card()],
+            powers=[make_power("Normality")],
+        )
+        # Remove the field entirely
+        del obs["combat_state"]["cards_played_this_turn"]
+        mask = get_legal_action_mask(obs)
+        for t in range(cfg.num_targets):
+            assert not mask[cfg.play_card_index(0, t)]
+
+    def test_no_normality_ignores_cards_played_count(self):
+        obs = make_combat_obs(
+            hand=[make_card()],
+            cards_played_this_turn=10,  # doesn't matter without Normality
+        )
+        mask = get_legal_action_mask(obs)
+        assert mask[cfg.play_card_index(0, 1)]
+
+# ── Entangled ──────────────────────────────────────────────────────────────
+
+class TestEntangled:
+    def test_entangled_blocks_attack_cards(self):
+        obs = make_combat_obs(
+            hand=[make_card(type="ATTACK")],
+            powers=[make_power("Entangled")],
+        )
+        mask = get_legal_action_mask(obs)
+        for t in range(cfg.num_targets):
+            assert not mask[cfg.play_card_index(0, t)]
+
+    def test_entangled_allows_skill_cards(self):
+        obs = make_combat_obs(
+            hand=[make_card(id="Defend_R", type="SKILL", has_target=False)],
+            powers=[make_power("Entangled")],
+        )
+        mask = get_legal_action_mask(obs)
+        assert mask[cfg.play_card_index(0, cfg.NO_TARGET)]
+
+# ── Special cards ──────────────────────────────────────────────────────────
+
+class TestSpecialCards:
+    def test_clash_illegal_when_hand_has_non_attack(self):
+        obs = make_combat_obs(hand=[
+            make_card(id="Clash", type="ATTACK", has_target=True),
+            make_card(id="Defend_R", type="SKILL", has_target=False),
+        ])
+        mask = get_legal_action_mask(obs)
+        assert not mask[cfg.play_card_index(0, 1)]
+
+    def test_clash_legal_when_all_attacks(self):
+        obs = make_combat_obs(hand=[
+            make_card(id="Clash", type="ATTACK", has_target=True),
+            make_card(id="Strike_R", type="ATTACK", has_target=True),
+        ])
+        mask = get_legal_action_mask(obs)
+        assert mask[cfg.play_card_index(0, 1)]
+
+    def test_grand_finale_illegal_when_draw_pile_nonempty(self):
+        card = {"id": "Grand Finale", "type": "ATTACK", "cost": 0, "has_target": False}
+        obs = make_combat_obs(
+            hand=[card],
+            draw_pile=[make_card()],
+        )
+        mask = get_legal_action_mask(obs)
+        assert not mask[cfg.play_card_index(0, cfg.NO_TARGET)]
+
+    def test_grand_finale_legal_when_draw_pile_empty(self):
+        card = {"id": "Grand Finale", "type": "ATTACK", "cost": 0, "has_target": False}
+        obs = make_combat_obs(hand=[card], draw_pile=[])
+        mask = get_legal_action_mask(obs)
+        assert mask[cfg.play_card_index(0, cfg.NO_TARGET)]
+
+    def test_status_card_illegal_without_medical_kit(self):
+        card = make_card(id="Slimed", type="STATUS", cost=1, has_target=False)
+        obs = make_combat_obs(hand=[card])
+        mask = get_legal_action_mask(obs)
+        assert not mask[cfg.play_card_index(0, cfg.NO_TARGET)]
+
+    def test_status_card_legal_with_medical_kit(self):
+        card = make_card(id="Slimed", type="STATUS", cost=1, has_target=False)
+        obs = make_combat_obs(hand=[card], relics=[make_relic("Medical Kit")])
+        mask = get_legal_action_mask(obs)
+        assert mask[cfg.play_card_index(0, cfg.NO_TARGET)]
+
+    def test_curse_card_illegal_without_blue_candle(self):
+        card = make_card(id="Regret", type="CURSE", cost=0, has_target=False)
+        obs = make_combat_obs(hand=[card])
+        mask = get_legal_action_mask(obs)
+        assert not mask[cfg.play_card_index(0, cfg.NO_TARGET)]
+
+    def test_curse_card_legal_with_blue_candle(self):
+        card = make_card(id="Regret", type="CURSE", cost=0, has_target=False)
+        obs = make_combat_obs(hand=[card], relics=[make_relic("Blue Candle")])
+        mask = get_legal_action_mask(obs)
+        assert mask[cfg.play_card_index(0, cfg.NO_TARGET)]
+
+# ── Potions ────────────────────────────────────────────────────────────────
+
+class TestPotions:
+    def test_usable_targeted_potion_legal_against_alive_monster(self):
+        obs = make_combat_obs(potions=[make_potion(requires_target=True)])
+        mask = get_legal_action_mask(obs)
+        assert mask[cfg.use_potion_index(0, 1)]
+
+    def test_unusable_potion_illegal(self):
+        obs = make_combat_obs(potions=[make_potion(can_use=False)])
+        mask = get_legal_action_mask(obs)
+        for t in range(cfg.num_targets):
+            assert not mask[cfg.use_potion_index(0, t)]
+
+    def test_targeted_potion_not_legal_with_no_target_slot(self):
+        obs = make_combat_obs(potions=[make_potion(requires_target=True)])
+        mask = get_legal_action_mask(obs)
+        assert not mask[cfg.use_potion_index(0, cfg.NO_TARGET)]
+
+# ── Boss relic ─────────────────────────────────────────────────────────────
+
+class TestBossRelic:
+    def test_boss_relic_pick_legal(self):
+        obs = {
+            "screen_type": "BOSS_REWARD",
+            "screen_state": {"relics": [make_relic("Runic Dome"), make_relic("Snecko Eye"), make_relic("Velvet Choker")]},
+            "available_commands": ["choose", "skip", "state"],
+            "gold": 99,
+            "keys": {"ruby": False},
+            "relics": [],
+            "potions": [],
+        }
+        mask = get_legal_action_mask(obs)
+        assert mask[cfg.boss_relic_index(0)]
+        assert mask[cfg.boss_relic_index(1)]
+        assert mask[cfg.boss_relic_index(2)]
+
+    def test_boss_relic_skip_legal_when_skip_in_commands(self):
+        obs = {
+            "screen_type": "BOSS_REWARD",
+            "screen_state": {"relics": [make_relic("Runic Dome")]},
+            "available_commands": ["choose", "skip", "state"],
+            "gold": 99,
+            "keys": {"ruby": False},
+            "relics": [],
+            "potions": [],
+        }
+        mask = get_legal_action_mask(obs)
+        assert mask[cfg.boss_relic_skip_index]
+
+    def test_boss_relic_skip_illegal_without_skip_command(self):
+        obs = {
+            "screen_type": "BOSS_REWARD",
+            "screen_state": {"relics": [make_relic("Runic Dome")]},
+            "available_commands": ["choose", "state"],  # no skip
+            "gold": 99,
+            "keys": {"ruby": False},
+            "relics": [],
+            "potions": [],
+        }
+        mask = get_legal_action_mask(obs)
+        assert not mask[cfg.boss_relic_skip_index]
+
+# ── Campfire ───────────────────────────────────────────────────────────────
+
+class TestCampfire:
+    def _make_rest_obs(self, options, ruby=False):
+        return {
+            "screen_type": "REST",
+            "screen_state": {"rest_options": options},
+            "available_commands": ["choose", "state"],
+            "gold": 99,
+            "keys": {"ruby": ruby},
+            "relics": [],
+            "potions": [],
+        }
+
+    def test_recall_legal_without_ruby_key(self):
+        obs = self._make_rest_obs(["rest", "smith", "recall"])
+        mask = get_legal_action_mask(obs)
+        assert mask[cfg.campfire_recall_index()]
+
+    def test_recall_illegal_when_ruby_already_obtained(self):
+        obs = self._make_rest_obs(["rest", "smith", "recall"], ruby=True)
+        mask = get_legal_action_mask(obs)
+        assert not mask[cfg.campfire_recall_index()]
+
+    def test_rest_legal(self):
+        obs = self._make_rest_obs(["rest"])
+        mask = get_legal_action_mask(obs)
+        assert mask[cfg.campfire_rest_index()]
+
+    def test_smith_legal(self):
+        obs = self._make_rest_obs(["smith"])
+        mask = get_legal_action_mask(obs)
+        assert mask[cfg.campfire_smith_index()]
+
+# ── Sozu ───────────────────────────────────────────────────────────────────
+
+class TestSozu:
+    def test_sozu_blocks_potion_reward(self):
+        obs = {
+            "screen_type": "COMBAT_REWARD",
+            "screen_state": {"rewards": [
+                {"reward_type": "GOLD"},
+                {"reward_type": "POTION"},
+                {"reward_type": "CARD"},
+            ]},
+            "available_commands": ["choose", "proceed", "state"],
+            "gold": 99,
+            "keys": {"ruby": False},
+            "relics": [make_relic("Sozu")],
+            "potions": [],
+        }
+        mask = get_legal_action_mask(obs)
+        assert mask[cfg.combat_reward_index(0)]   # gold — legal
+        assert not mask[cfg.combat_reward_index(1)]  # potion — blocked by sozu
+        assert mask[cfg.combat_reward_index(2)]   # card — legal
+Run these immediately with pytest tests/unit/test_action_mask.py -v. Several will fail on the current code — that's the point. They define the target.
+
+Step 0.4 — Write test_fixtures.py
+python# tests/unit/test_fixtures.py
+import pytest
+from spirezero.fixtures import normalize_and_hash, filter_strict_obs_v1
+from tests.conftest import make_combat_obs, make_card, make_monster
+
+class TestNormalizeAndHash:
+    def test_same_obs_same_hash(self):
+        obs = make_combat_obs()
+        assert normalize_and_hash(obs) == normalize_and_hash(obs)
+
+    def test_different_obs_different_hash(self):
+        obs1 = make_combat_obs(energy=3)
+        obs2 = make_combat_obs(energy=2)
+        assert normalize_and_hash(obs1) != normalize_and_hash(obs2)
+
+    def test_volatile_keys_do_not_affect_hash(self):
+        obs1 = make_combat_obs()
+        obs2 = {**make_combat_obs(), "seed_count_card": 999}
+        assert normalize_and_hash(obs1) == normalize_and_hash(obs2)
+
+    def test_uuid_in_hand_does_not_affect_hash(self):
+        obs1 = make_combat_obs(hand=[make_card()])
+        obs2 = make_combat_obs(hand=[{**make_card(), "uuid": "abc-123"}])
+        assert normalize_and_hash(obs1) == normalize_and_hash(obs2)
+
+class TestFilterStrictObs:
+    def test_combat_obs_has_combat_state(self):
+        obs = make_combat_obs()
+        filtered = filter_strict_obs_v1(obs)
+        assert "combat_state" in filtered
+
+    def test_non_combat_obs_has_screen_type(self):
+        obs = {
+            "screen_type": "MAP",
+            "screen_state": {"next_nodes": [{"x": 0, "y": 1}, {"x": 2, "y": 1}]},
+            "gold": 99,
+            "keys": {"ruby": False},
+            "relics": [],
+            "potions": [],
+        }
+        filtered = filter_strict_obs_v1(obs)
+        assert filtered["screen_type"] == "MAP"
+        assert len(filtered["screen_state"]["next_nodes"]) == 2
+
+    def test_relic_ids_preserved_and_sorted(self):
+        obs = {**make_combat_obs(), "relics": [
+            {"id": "Burning Blood", "counter": -1},
+            {"id": "Akabeko", "counter": -1},
+        ]}
+        filtered = filter_strict_obs_v1(obs)
+        ids = [r["id"] for r in filtered["relics"]]
+        assert ids == sorted(ids, key=str.lower)
+
+Phase 1 — Fix fixtures.py (Dependency for All Parity Work)
+Prerequisite: Phase 0 complete and green.
+
+Step 1.1 — Decompose filter_strict_obs_v1
+The 300-line function needs to become a dispatcher. Create a new file spirezero/obs_filter.py and migrate screen-specific logic into named functions. The contract needs to be explicit:
+Rule: filter_strict_obs_v1 produces the canonical, hashable representation. filter_actionable_obs_v1 produces what the masker needs for inference. These are different functions with different contracts and must never be confused.
+python# spirezero/obs_filter.py
+"""
+Canonical obs_v1 filtering for hashing and parity comparison.
+
+filter_strict_obs_v1(obs_v1) → dict
+    Deterministic, hashable subset of obs_v1.
+    Strips all volatile fields (UUIDs, animations, seed RNG counters).
+    Used by: normalize_and_hash, parity comparison, failure dumps.
+    Does NOT contain fields only needed for masking (e.g. prices, potion slots).
+
+filter_actionable_obs_v1(obs_v1) → dict
+    Masker-relevant subset of obs_v1.
+    Contains prices, slot states, requires_target, etc.
+    Used by: get_legal_action_mask, commmod_controller inference path.
+"""
+from __future__ import annotations
+from typing import Any
+
+JsonDict = dict[str, Any]
+
+
+def _filter_map_screen_state(ss: JsonDict) -> JsonDict:
+    out: JsonDict = {}
+    next_nodes = ss.get("next_nodes")
+    if isinstance(next_nodes, list):
+        out_nodes: list[JsonDict] = []
+        for n in next_nodes:
+            if not isinstance(n, dict):
+                out_nodes.append({})
+                continue
+            x, y = n.get("x"), n.get("y")
+            out_nodes.append({"x": x, "y": y} if isinstance(x, int) and isinstance(y, int) else {})
+        out["next_nodes"] = out_nodes
+    return out
+
+
+def _filter_event_screen_state(ss: JsonDict) -> JsonDict:
+    out: JsonDict = {}
+    options = ss.get("options")
+    if not isinstance(options, list):
+        return out
+    out_opts: list[JsonDict] = []
+    for opt in options:
+        if not isinstance(opt, dict):
+            continue
+        disabled = opt.get("disabled")
+        choice_index = opt.get("choice_index")
+        if not isinstance(disabled, bool) or not isinstance(choice_index, int):
+            continue
+        out_opts.append({"disabled": disabled, "choice_index": choice_index})
+    out["options"] = out_opts
+    return out
+
+
+def _filter_card_reward_screen_state(ss: JsonDict) -> JsonDict:
+    out: JsonDict = {}
+    cards = ss.get("cards")
+    if isinstance(cards, list):
+        out["cards"] = [{} for _ in cards]
+    for k in ("skip_available", "bowl_available"):
+        v = ss.get(k)
+        if isinstance(v, bool):
+            out[k] = v
+    return out
+
+
+def _filter_boss_reward_screen_state(ss: JsonDict) -> JsonDict:
+    relics = ss.get("relics")
+    if isinstance(relics, list):
+        return {"relics": [{} for _ in relics]}
+    return {}
+
+
+def _filter_shop_screen_state(ss: JsonDict, gold: int, potions_inv: list) -> JsonDict:
+    out: JsonDict = {}
+    has_empty_slot = any(
+        isinstance(p, dict) and p.get("can_use") is False and p.get("can_discard") is False
+        for p in potions_inv
+    )
+    for section in ("cards", "relics"):
+        items = ss.get(section)
+        if not isinstance(items, list):
+            continue
+        out[section] = [
+            {"can_buy": isinstance(it.get("price"), int) and it["price"] <= gold}
+            for it in items if isinstance(it, dict) and isinstance(it.get("price"), int)
+        ]
+    potions = ss.get("potions")
+    if isinstance(potions, list):
+        out["potions"] = [
+            {"can_buy": has_empty_slot and isinstance(it.get("price"), int) and it["price"] <= gold}
+            for it in potions if isinstance(it, dict) and isinstance(it.get("price"), int)
+        ]
+    purge_available = ss.get("purge_available")
+    purge_cost = ss.get("purge_cost")
+    if isinstance(purge_available, bool) and isinstance(purge_cost, int):
+        out["can_purge"] = purge_available and purge_cost <= gold
+    return out
+
+
+def _filter_rest_screen_state(ss: JsonDict) -> JsonDict:
+    opts = ss.get("rest_options")
+    if isinstance(opts, list):
+        return {"rest_options": [str(x) for x in opts if isinstance(x, str)]}
+    return {}
+
+
+def _filter_combat_reward_screen_state(ss: JsonDict) -> JsonDict:
+    rewards = ss.get("rewards")
+    if not isinstance(rewards, list):
+        return {}
+    out_rewards: list[JsonDict] = []
+    for r in rewards:
+        if not isinstance(r, dict):
+            continue
+        rt = r.get("reward_type")
+        if isinstance(rt, str):
+            out_rewards.append({"reward_type": rt})
+    return {"rewards": out_rewards}
+
+
+def _filter_grid_screen_state(ss: JsonDict) -> JsonDict:
+    out: JsonDict = {}
+    cards = ss.get("cards")
+    if isinstance(cards, list):
+        out["cards"] = [{} for _ in cards]
+    selected = ss.get("selected_cards")
+    if isinstance(selected, list):
+        out["selected_cards"] = [{} for _ in selected]
+    for k in ("num_cards", "any_number", "confirm_up"):
+        v = ss.get(k)
+        if isinstance(v, (int, bool)):
+            out[k] = v
+    return out
+
+
+_SCREEN_STATE_FILTERS = {
+    "MAP": _filter_map_screen_state,
+    "EVENT": _filter_event_screen_state,
+    "CARD_REWARD": _filter_card_reward_screen_state,
+    "BOSS_REWARD": _filter_boss_reward_screen_state,
+    "REST": _filter_rest_screen_state,
+    "COMBAT_REWARD": _filter_combat_reward_screen_state,
+    "GRID": _filter_grid_screen_state,
+}
+
+
+def _filter_combat_state(combat: JsonDict) -> JsonDict:
+    out: JsonDict = {}
+
+    for k in ("turn", "cards_played_this_turn"):
+        v = combat.get(k)
+        if isinstance(v, int):
+            out[k] = v
+
+    player = combat.get("player")
+    if isinstance(player, dict):
+        player_out: JsonDict = {}
+        energy = player.get("energy")
+        if isinstance(energy, int):
+            player_out["energy"] = energy
+        powers = player.get("powers")
+        if isinstance(powers, list):
+            out_powers: list[JsonDict] = []
+            for p in powers:
+                if not isinstance(p, dict):
+                    continue
+                pid = p.get("id")
+                if not isinstance(pid, str):
+                    continue
+                pd: JsonDict = {"id": pid}
+                amount = p.get("amount")
+                if isinstance(amount, int):
+                    pd["amount"] = amount
+                out_powers.append(pd)
+            player_out["powers"] = out_powers
+        out["player"] = player_out
+
+    def _filter_cards(cards_any: Any) -> list[JsonDict]:
+        if not isinstance(cards_any, list):
+            return []
+        result: list[JsonDict] = []
+        for c in cards_any:
+            if not isinstance(c, dict):
+                continue
+            cid, ctype, cost, has_target = (
+                c.get("id"), c.get("type"), c.get("cost"), c.get("has_target")
+            )
+            if not (isinstance(cid, str) and isinstance(ctype, str)
+                    and isinstance(cost, int) and isinstance(has_target, bool)):
+                continue
+            result.append({"id": cid, "type": ctype, "cost": cost, "has_target": has_target})
+        return result
+
+    out["hand"] = _filter_cards(combat.get("hand"))
+    for pile in ("draw_pile", "discard_pile", "exhaust_pile"):
+        raw = combat.get(pile)
+        out[f"{pile}_len"] = len(raw) if isinstance(raw, list) else 0
+
+    monsters = combat.get("monsters")
+    if isinstance(monsters, list):
+        out_monsters: list[JsonDict] = []
+        for m in monsters:
+            if not isinstance(m, dict):
+                continue
+            is_gone = m.get("is_gone")
+            half_dead = m.get("half_dead")
+            if not isinstance(is_gone, bool) or not isinstance(half_dead, bool):
+                continue
+            md: JsonDict = {"is_gone": is_gone, "half_dead": half_dead}
+            chp = m.get("current_hp")
+            if isinstance(chp, int):
+                md["current_hp"] = chp
+            out_monsters.append(md)
+        out["monsters"] = out_monsters
+
+    return out
+
+
+_SEED_COUNT_KEYS = (
+    "seed_count_neow", "seed_count_misc", "seed_count_card",
+    "seed_count_card_random", "seed_count_shuffle", "seed_count_monster",
+    "seed_count_monster_hp", "seed_count_ai", "seed_count_potion",
+    "seed_count_event", "seed_count_relic", "seed_count_treasure",
+    "seed_count_merchant",
+)
+
+_VOLATILE_KEYS: frozenset[str] = frozenset({
+    "uuid", "hovered_card", "hoveredCard", "hover", "animation", "timer",
+    "timers", "hb", "hitbox", "just_clicked", "justClicked", "click",
+    "clicked", "mouse",
+    *_SEED_COUNT_KEYS,  # stripped from hash, kept in debug output
+})
+
+
+def filter_strict_obs_v1(obs_v1: JsonDict) -> JsonDict:
+    """
+    Produces the canonical, hashable representation of obs_v1.
+    Seed counts ARE included here for debug purposes.
+    _strip_volatile() removes them before hashing.
+    """
+    if not isinstance(obs_v1, dict):
+        return {}
+
+    out: JsonDict = {}
+    gold = obs_v1.get("gold")
+    combat = obs_v1.get("combat_state")
+    in_combat = isinstance(combat, dict)
+
+    # Screen type
+    screen_type = obs_v1.get("screen_type", "NONE")
+    st = str(screen_type).upper()
+
+    if in_combat:
+        if st == "HAND_SELECT":
+            out["screen_type"] = screen_type
+        out["combat_state"] = _filter_combat_state(combat)
+    else:
+        out["screen_type"] = screen_type
+        ss_in = obs_v1.get("screen_state") or {}
+        if isinstance(ss_in, dict):
+            if st in ("SHOP_SCREEN", "SHOP_ROOM"):
+                potions_inv = obs_v1.get("potions") or []
+                gold_i = gold if isinstance(gold, int) else 0
+                out["screen_state"] = _filter_shop_screen_state(ss_in, gold_i, potions_inv)
+            elif st in _SCREEN_STATE_FILTERS:
+                out["screen_state"] = _SCREEN_STATE_FILTERS[st](ss_in)
+            else:
+                out["screen_state"] = {}
+        else:
+            out["screen_state"] = {}
+
+    if isinstance(gold, int):
+        out["gold"] = gold
+
+    # Seed counts (present for debug, stripped before hashing)
+    for k in _SEED_COUNT_KEYS:
+        v = obs_v1.get(k)
+        if isinstance(v, int):
+            out[k] = v
+
+    # Available commands (only the actionable subset)
+    _KEEP_CMDS = {"skip", "proceed", "confirm", "return", "leave", "cancel"}
+    cmds = obs_v1.get("available_commands")
+    if isinstance(cmds, list):
+        out["available_commands"] = sorted(
+            {str(c).strip().lower() for c in cmds if isinstance(c, str)} & _KEEP_CMDS
+        )
+
+    # Keys
+    keys = obs_v1.get("keys")
+    if isinstance(keys, dict):
+        ruby = keys.get("ruby")
+        if isinstance(ruby, bool):
+            out["keys"] = {"ruby": ruby}
+
+    # Relics (id only, sorted)
+    relics = obs_v1.get("relics")
+    if isinstance(relics, list):
+        relic_list = [
+            {"id": r["id"]} for r in relics
+            if isinstance(r, dict) and isinstance(r.get("id"), str)
+        ]
+        out["relics"] = sorted(relic_list, key=lambda x: x["id"].lower())
+
+    # Potions (can_use stripped in non-combat)
+    potions = obs_v1.get("potions")
+    if isinstance(potions, list):
+        out["potions"] = [
+            {
+                "can_use": bool(p.get("can_use")) and in_combat if isinstance(p, dict) else False,
+                "can_discard": bool(p.get("can_discard")) if isinstance(p, dict) else False,
+            }
+            for p in (potions[i] if i < len(potions) else {} for i in range(5))
+        ]
+
+    return out
+
+
+def _strip_volatile(obj: Any) -> Any:
+    if isinstance(obj, dict):
+        return {k: _strip_volatile(v) for k, v in obj.items() if k not in _VOLATILE_KEYS}
+    if isinstance(obj, list):
+        return [_strip_volatile(v) for v in obj]
+    return obj
+Step 1.2 — Update fixtures.py to import from obs_filter.py
+Replace the inline implementations in fixtures.py with imports:
+pythonfrom spirezero.obs_filter import (
+    filter_strict_obs_v1,
+    filter_actionable_obs_v1,
+    _strip_volatile,
+    _VOLATILE_KEYS,
+)
+Remove the old implementations entirely. fixtures.py should only contain TransitionFixture, FixtureExtractor, normalize_and_hash, and build_report.
+Step 1.3 — Update spirezero/__init__.py exports
+pythonfrom spirezero.obs_filter import filter_strict_obs_v1, filter_actionable_obs_v1
+Step 1.4 — Run Phase 0 tests again, confirm green
+
+Phase 2 — Fix the Normality Counter
+Prerequisite: Phase 1 complete. The Normality tests from Phase 0 are currently failing — this phase makes them pass.
+
+Step 2.1 — Implement CardsPlayedTracker in a new file
+python# spirezero/cards_played_tracker.py
+"""
+Controller-side cards_played_this_turn tracker.
+
+Used as a fallback when the engine-patched field is absent from combat_state.
+When the engine field IS present, this tracker's value is ignored.
+
+State machine:
+- Resets on: combat exit, turn change, new combat entry.
+- Increments on: confirmed card departure from hand (UUID-based when possible,
+  hand-shrink-based as fallback).
+- Fail-safe: if Normality is active and count is uncertain, clamps to 3.
+"""
+from __future__ import annotations
+from typing import Any
+
+JsonDict = dict[str, Any]
+
+
+class CardsPlayedTracker:
+    def __init__(self) -> None:
+        self._in_combat: bool = False
+        self._turn: int | None = None
+        self._count: int = 0
+        self._hand_size: int | None = None  # size AFTER previous action
+        self._uncertain: bool = False
+
+    def reset(self) -> None:
+        self._in_combat = False
+        self._turn = None
+        self._count = 0
+        self._hand_size = None
+        self._uncertain = False
+
+    def update(self, obs_v1: JsonDict, *, action_was_play: bool = False) -> None:
+        """
+        Call this after receiving a new stable-state obs_v1.
+        action_was_play: True if the action that produced this state was a PLAY command.
+        """
+        combat = obs_v1.get("combat_state")
+        if not isinstance(combat, dict):
+            self.reset()
+            return
+
+        turn = combat.get("turn")
+        hand = combat.get("hand") or []
+        hand_size = len(hand) if isinstance(hand, list) else 0
+
+        if not self._in_combat:
+            self._in_combat = True
+            self._turn = turn
+            self._count = 0
+            self._hand_size = hand_size
+            self._uncertain = False
+            return
+
+        if turn != self._turn:
+            self._turn = turn
+            self._count = 0
+            self._hand_size = hand_size
+            self._uncertain = False
+            return
+
+        if action_was_play:
+            if self._hand_size is not None and hand_size < self._hand_size:
+                self._count += 1
+                self._uncertain = False
+            else:
+                # Hand didn't shrink — could be Infinite Blades, Nightmare, etc.
+                # We don't know for sure a card was consumed.
+                self._uncertain = True
+
+        self._hand_size = hand_size
+
+    def get_count(self, *, normality_active: bool) -> int:
+        if normality_active and self._uncertain:
+            return 3  # fail-safe
+        return self._count
+
+    @property
+    def in_combat(self) -> bool:
+        return self._in_combat
+Step 2.2 — Integrate CardsPlayedTracker into CommModController
+In commmod_controller.py, add the tracker as an instance variable and wire it into prepare_obs_v1:
+python# In CommModController.__init__:
+from spirezero.cards_played_tracker import CardsPlayedTracker
+self._cards_played_tracker = CardsPlayedTracker()
+self._last_action_was_play = False
+
+# Replace the existing prepare_obs_v1 method:
+def prepare_obs_v1(self, message: JsonDict) -> JsonDict | None:
+    if not bool(message.get("in_game", False)):
+        self._cards_played_tracker.reset()
+        return None
+    game_state = message.get("game_state")
+    if not isinstance(game_state, dict):
+        return None
+
+    available_commands = message.get("available_commands")
+    if not isinstance(available_commands, list):
+        available_commands = []
+    game_state["available_commands"] = available_commands
+
+    combat_state = game_state.get("combat_state")
+    if isinstance(combat_state, dict):
+        engine_value = combat_state.get("cards_played_this_turn")
+        if isinstance(engine_value, int):
+            # Engine patch is present — use it authoritatively, sync tracker
+            self._cards_played_tracker.update(game_state, action_was_play=self._last_action_was_play)
+        else:
+            # Fallback: use tracker
+            self._cards_played_tracker.update(game_state, action_was_play=self._last_action_was_play)
+            powers = (game_state.get("combat_state") or {}).get("player", {}).get("powers") or []
+            hand = (game_state.get("combat_state") or {}).get("hand") or []
+            normality_active = any(
+                str(p.get("id", "")).lower() == "normality" for p in powers
+                if isinstance(p, dict)
+            ) or any(
+                str(c.get("id", "")) == "Normality" for c in hand
+                if isinstance(c, dict)
+            )
+            combat_state["cards_played_this_turn"] = self._cards_played_tracker.get_count(
+                normality_active=normality_active
+            )
+    else:
+        self._cards_played_tracker.reset()
+
+    self._last_action_was_play = False
+    return game_state
+Add to send_command:
+pythondef send_command(self, command: str) -> None:
+    if command.strip().upper().startswith("PLAY"):
+        self._last_action_was_play = True
+    else:
+        self._last_action_was_play = False
+    self._stdout.write(command.strip() + "\n")
+    self._stdout.flush()
+Step 2.3 — Add tracker unit tests
+python# tests/unit/test_cards_played_tracker.py
+from spirezero.cards_played_tracker import CardsPlayedTracker
+from tests.conftest import make_combat_obs, make_card, make_power
+
+class TestCardsPlayedTracker:
+    def test_resets_on_turn_change(self):
+        t = CardsPlayedTracker()
+        obs1 = make_combat_obs(hand=[make_card(), make_card()])
+        obs1["combat_state"]["turn"] = 1
+        t.update(obs1, action_was_play=False)
+        obs2 = make_combat_obs(hand=[make_card()])
+        obs2["combat_state"]["turn"] = 1
+        t.update(obs2, action_was_play=True)
+        assert t.get_count(normality_active=False) == 1
+
+        obs3 = make_combat_obs(hand=[make_card(), make_card(), make_card()])
+        obs3["combat_state"]["turn"] = 2
+        t.update(obs3, action_was_play=False)
+        assert t.get_count(normality_active=False) == 0
+
+    def test_increments_when_hand_shrinks(self):
+        t = CardsPlayedTracker()
+        obs1 = make_combat_obs(hand=[make_card(), make_card(), make_card()])
+        t.update(obs1, action_was_play=False)
+        obs2 = make_combat_obs(hand=[make_card(), make_card()])
+        t.update(obs2, action_was_play=True)
+        assert t.get_count(normality_active=False) == 1
+
+    def test_uncertain_clamps_to_3_under_normality(self):
+        t = CardsPlayedTracker()
+        obs1 = make_combat_obs(hand=[make_card()])
+        t.update(obs1, action_was_play=False)
+        # hand doesn't shrink after play → uncertain
+        obs2 = make_combat_obs(hand=[make_card()])  # same size
+        t.update(obs2, action_was_play=True)
+        assert t.get_count(normality_active=True) == 3
+
+    def test_resets_on_combat_exit(self):
+        t = CardsPlayedTracker()
+        obs = make_combat_obs(hand=[make_card()])
+        t.update(obs, action_was_play=False)
+        t.update({"screen_type": "MAP", "screen_state": {}})
+        assert not t.in_combat
+
+Phase 3 — Fix lightspeed_core.cpp CARD_SELECT Gap
+Prerequisite: Phase 1 complete. This is the most complex phase. The Watcher is entirely blocked until this is done.
+
+Step 3.1 — Audit every CardSelectTask that can appear in combat
+From the Actions.h and BattleContext, the tasks that can arise during combat and need to route to the Python masker are:
+TaskCommMod behaviorRequired obs_v1 pathARMAMENTSAlready handled — filters upgradeable onlyHAND_SELECT with upgradeable subsetDISCOVERYAlready handled — sorted 3 cards, routes to CARD_REWARDWorkingEXHAUST_CARD (via various cards)Needs HAND_SELECT with full handMissingDISCARD_CARD (Survivor, etc.)Needs HAND_SELECTMissingHEADBUTTSingle select from discardMissing — needs GRIDFORETHOUGHTSelect from handMissingWARCRYSelect from handMissingDUAL_WIELDSelect from handMissingEXHUMESelect from exhaustMissingDRAW_TO_HANDSelect from draw pileMissing
+Step 3.2 — Add CardSelectTask to string mapping in lightspeed_core.cpp
+Add a helper function above Simulator:
+cppstatic std::string card_select_task_to_string(sts::CardSelectTask task) {
+    switch (task) {
+        case sts::CardSelectTask::ARMAMENTS:           return "ARMAMENTS";
+        case sts::CardSelectTask::DISCOVERY:           return "DISCOVERY";
+        case sts::CardSelectTask::EXHAUST_CARD:        return "EXHAUST_CARD";
+        case sts::CardSelectTask::DISCARD_CARD:        return "DISCARD_CARD";
+        case sts::CardSelectTask::HEADBUTT:            return "HEADBUTT";
+        case sts::CardSelectTask::FORETHOUGHT:         return "FORETHOUGHT";
+        case sts::CardSelectTask::WARCRY:              return "WARCRY";
+        case sts::CardSelectTask::DUAL_WIELD:          return "DUAL_WIELD";
+        case sts::CardSelectTask::EXHUME:              return "EXHUME";
+        case sts::CardSelectTask::DRAW_TO_HAND:        return "DRAW_TO_HAND";
+        default:                                        return "UNKNOWN";
+    }
+}
+Step 3.3 — Fix build_hand_select_state_dict to cover all tasks
+Replace the existing incomplete function. The key insight: every hand-select task (except DISCOVERY which already works) should expose the relevant card list and the task name so the Python masker knows what it's dealing with:
+cpppy::dict build_hand_select_state_dict(const sts::BattleContext& bc) const {
+    py::dict ss;
+    const auto task = bc.cardSelectInfo.cardSelectTask;
+    ss["card_select_task"] = card_select_task_to_string(task);
+    ss["can_pick_zero"] = static_cast<bool>(bc.cardSelectInfo.canPickZero);
+    ss["max_cards"] = bc.cardSelectInfo.pickCount;
+
+    py::list hand;
+
+    if (task == sts::CardSelectTask::ARMAMENTS) {
+        for (int i = 0; i < bc.cards.cardsInHand; ++i) {
+            if (!bc.cards.hand[i].canUpgrade()) continue;
+            py::dict c;
+            c["id"] = sts::getCardStringId(bc.cards.hand[i].getId());
+            c["upgrades"] = static_cast<int>(bc.cards.hand[i].isUpgraded());
+            c["uuid"] = i;  // use hand position as stable uuid within this select
+            hand.append(c);
+        }
+    } else if (task == sts::CardSelectTask::HEADBUTT ||
+               task == sts::CardSelectTask::EXHUME ||
+               task == sts::CardSelectTask::DRAW_TO_HAND) {
+        // Select from discard or exhaust pile
+        const auto& pile = (task == sts::CardSelectTask::EXHUME)
+            ? bc.cards.exhaustPile
+            : bc.cards.discardPile;
+        for (int i = 0; i < (int)pile.size(); ++i) {
+            py::dict c;
+            c["id"] = sts::getCardStringId(pile[i].getId());
+            c["upgrades"] = static_cast<int>(pile[i].isUpgraded());
+            c["uuid"] = i;
+            hand.append(c);
+        }
+    } else {
+        // Default: full hand (EXHAUST_CARD, DISCARD_CARD, DUAL_WIELD, FORETHOUGHT, WARCRY)
+        for (int i = 0; i < bc.cards.cardsInHand; ++i) {
+            py::dict c;
+            c["id"] = sts::getCardStringId(bc.cards.hand[i].getId());
+            c["upgrades"] = static_cast<int>(bc.cards.hand[i].isUpgraded());
+            c["uuid"] = i;
+            hand.append(c);
+        }
+    }
+
+    ss["hand"] = hand;
+    ss["selected"] = py::list();
+    return ss;
+}
+Step 3.4 — Update the get_state_dict CARD_SELECT routing
+In get_state_dict, the existing routing sends ARMAMENTS through build_hand_select_state_dict and DISCOVERY through the card reward path. The remaining tasks need to be routed. Replace the entire if (bc_->inputState == sts::InputState::CARD_SELECT) block:
+cppif (gc_.screenState == sts::ScreenState::BATTLE && bc_ && 
+    bc_->inputState == sts::InputState::CARD_SELECT) {
+    const auto task = bc_->cardSelectInfo.cardSelectTask;
+    
+    if (task == sts::CardSelectTask::DISCOVERY) {
+        // Existing discovery path — unchanged
+        d["screen_type"] = "CARD_REWARD";
+        // ... existing code ...
+    } else {
+        // All other card select tasks → HAND_SELECT
+        d["screen_type"] = "HAND_SELECT";
+        d["screen_state"] = build_hand_select_state_dict(*bc_);
+    }
+}
+Step 3.5 — Update the step CARD_SELECT handler
+The current step handler for CARD_SELECT only handles ARMAMENTS and the generic case. Extend it:
+cppif (bc_->inputState == sts::InputState::CARD_SELECT) {
+    const auto task = bc_->cardSelectInfo.cardSelectTask;
+    
+    if (task == sts::CardSelectTask::DISCOVERY) {
+        // ... existing discovery handler, unchanged ...
+    }
+    
+    // All HAND_SELECT tasks route through generic_choose_offset
+    if (kGenericChooseOffset <= action_index && 
+        action_index < (kGenericChooseOffset + kMaxGenericChoices)) {
+        const int idx = action_index - kGenericChooseOffset;
+        int mapped_idx = idx;
+        
+        if (task == sts::CardSelectTask::ARMAMENTS) {
+            // Remap: idx is into the filtered upgradeable list, 
+            // mapped_idx must be the actual hand position
+            int cur = 0;
+            mapped_idx = -1;
+            for (int i = 0; i < bc_->cards.cardsInHand; ++i) {
+                if (!bc_->cards.hand[i].canUpgrade()) continue;
+                if (cur == idx) { mapped_idx = i; break; }
+                cur++;
+            }
+        }
+        // For pile-based selects (HEADBUTT, EXHUME), idx IS the pile position directly
+        
+        const sts::search::Action a(sts::search::ActionType::SINGLE_CARD_SELECT, mapped_idx);
+        if (!a.isValidAction(*bc_)) { invalid(action_index); }
+        a.execute(*bc_);
+        sync_battle_state();
+        return;
+    }
+    
+    // GENERIC_PROCEED for tasks that support confirm (e.g. FORETHOUGHT)
+    if (action_index == kGenericProceedIndex) {
+        if (bc_->cardSelectInfo.canPickZero) {
+            // Execute with -1 to signal no selection
+            const sts::search::Action a(sts::search::ActionType::SINGLE_CARD_SELECT, -1);
+            if (a.isValidAction(*bc_)) { a.execute(*bc_); sync_battle_state(); return; }
+        }
+        invalid(action_index);
+    }
+    
+    invalid(action_index);
+}
+Step 3.6 — Update the Python masker for HAND_SELECT with task awareness
+The current HAND_SELECT masker block only uses hand length. Extend it to use card_select_task:
+python# In get_legal_action_mask, HAND_SELECT section:
+if screen_type == "HAND_SELECT" and isinstance(screen_state, dict):
+    task = str(screen_state.get("card_select_task", "")).upper()
+    hand = screen_state.get("hand")
+    n = len(hand) if isinstance(hand, list) else 0
+    max_cards = screen_state.get("max_cards")
+    selected = screen_state.get("selected") or []
+    selected_count = len(selected) if isinstance(selected, list) else 0
+    can_pick_zero = bool(screen_state.get("can_pick_zero", False))
+
+    # All selectable items map to generic_choose
+    for i in range(min(n, cfg.max_generic_choices)):
+        mask[cfg.generic_choose_offset + i] = True
+
+    # Proceed is legal when max_cards selections have been made
+    if isinstance(max_cards, int) and selected_count >= max_cards:
+        mask[cfg.generic_proceed()] = True
+
+    # Cancel/skip when can_pick_zero
+    if can_pick_zero:
+        mask[cfg.generic_cancel()] = True
+
+    if available_commands_set.intersection({"proceed", "confirm"}):
+        mask[cfg.generic_proceed()] = True
+
+    return mask
+
+Phase 4 — Fix the Neow Auto-Resolve Hardcoding
+Prerequisite: Phase 1 complete. This is blocking correctness for any non-Ironclad run and any non-default Neow bonus.
+
+Step 4.1 — Remove the hardcoded Neow side effects from the constructor
+In lightspeed_core.cpp, in the auto_resolve_neow branch, remove:
+cppif (gc_.gold == 99) {
+    gc_.gold = 119;
+}
+if (gc_.potionCapacity == 0) {
+    gc_.potionCapacity = 3;
+}
+if (gc_.potions[0] == sts::Potion::EMPTY_POTION_SLOT) {
+    gc_.potions[0] = sts::Potion::WEAK_POTION;
+    gc_.potionCount = 1;
+}
+These are wrong. The correct gold/potion/hp values come from the actual game state after step(kEventOffset) is called three times. Trust the engine.
+Step 4.2 — Verify the engine state is clean after auto-resolve
+Add a validation assert (debug builds only) after the auto-resolve block:
+cpp#ifndef NDEBUG
+// Sanity: after auto-resolving Neow, we should be on the map at floor 1
+assert(gc_.screenState == sts::ScreenState::MAP_SCREEN || 
+       gc_.screenState == sts::ScreenState::EVENT_SCREEN);
+assert(gc_.gold > 0);
+#endif
+Step 4.3 — Add integration test for Neow auto-resolve
+python# tests/integration/test_sim_smoke.py
+import pytest
+
+try:
+    import lightspeed_core
+    HAS_SIM = True
+except ImportError:
+    HAS_SIM = False
+
+@pytest.mark.skipif(not HAS_SIM, reason="lightspeed_core not built")
+class TestSimSmoke:
+    SEED = 8200308523772694147
+
+    def _make_sim(self, char_class="IRONCLAD", asc=0):
+        return lightspeed_core.Simulator(
+            self.SEED, char_class, asc, auto_resolve_neow=True
+        )
+
+    def test_auto_resolve_leaves_valid_state(self):
+        sim = self._make_sim()
+        state = sim.get_state_dict()
+        assert state["gold"] > 0
+        assert state["current_hp"] > 0
+        assert state["screen_type"] in ("MAP", "NONE", "EVENT")
+
+    def test_auto_resolve_ironclad_gold_in_range(self):
+        # Ironclad starts at 99g; Neow bonuses can add 100g, 250g, or nothing
+        sim = self._make_sim("IRONCLAD")
+        state = sim.get_state_dict()
+        assert 99 <= state["gold"] <= 99 + 250
+
+    @pytest.mark.parametrize("char_class", ["IRONCLAD", "SILENT", "DEFECT", "WATCHER"])
+    def test_all_characters_resolve_neow(self, char_class):
+        sim = self._make_sim(char_class)
+        state = sim.get_state_dict()
+        assert state["gold"] > 0
+        assert state["class"].upper() == char_class
+
+Phase 5 — Fix the available_commands Injection Contract
+Prerequisite: Phase 0 complete.
+
+Step 5.1 — Add a precondition assertion to get_legal_action_mask
+This prevents silent failures when the masker is called without the injection:
+python# At the top of get_legal_action_mask:
+def get_legal_action_mask(obs_v1: dict[str, Any]) -> np.ndarray:
+    assert "available_commands" in obs_v1, (
+        "obs_v1 must contain 'available_commands'. "
+        "Call CommModController.prepare_obs_v1() before masking, "
+        "or inject the field manually."
+    )
+Step 5.2 — Make the sim env inject available_commands consistently
+In lightspeed_core.cpp, build_available_commands() currently only returns ["skip"] for BOSS_REWARD, ["proceed", "confirm"] for REWARDS, and ["end"] for BATTLE. This is insufficient — the masker uses available_commands for multiple screens.
+Extend build_available_commands():
+cpppy::list build_available_commands() const {
+    py::list cmds;
+    
+    if (gc_.screenState == sts::ScreenState::BOSS_RELIC_REWARDS) {
+        cmds.append("choose");
+        cmds.append("skip");
+    }
+    if (gc_.screenState == sts::ScreenState::REWARDS) {
+        cmds.append("choose");
+        cmds.append("proceed");
+        cmds.append("confirm");
+    }
+    if (gc_.screenState == sts::ScreenState::BATTLE) {
+        if (bc_) {
+            cmds.append("play");
+            cmds.append("end");
+        }
+    }
+    if (gc_.screenState == sts::ScreenState::CARD_SELECT) {
+        if (bc_ && bc_->cardSelectInfo.canPickZero) {
+            cmds.append("cancel");
+        }
+        if (grid_confirm_up_) {
+            cmds.append("confirm");
+        } else {
+            cmds.append("choose");
+        }
+    }
+    if (gc_.screenState == sts::ScreenState::MAP_SCREEN) {
+        cmds.append("choose");
+        cmds.append("return");
+    }
+    if (gc_.screenState == sts::ScreenState::EVENT_SCREEN) {
+        cmds.append("choose");
+    }
+    if (gc_.screenState == sts::ScreenState::SHOP_ROOM) {
+        cmds.append("leave");
+    }
+    if (campfire_proceed_pending_) {
+        cmds.append("proceed");
+    }
+    
+    cmds.append("state");
+    return cmds;
+}
+
+Phase 6 — Fix the windows_job.py LPVOID Bug
+Prerequisite: None. This is a one-line fix.
+
+Step 6.1
+In spirezero/windows_job.py, replace:
+pythonLPVOID = wintypes.LPVOID
+with:
+pythonLPVOID = ctypes.c_void_p
+Add a test:
+python# tests/unit/test_windows_job.py
+import sys
+import pytest
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
+def test_windows_job_imports():
+    from spirezero.windows_job import WindowsJob
+    # Just verify the module loads without AttributeError
+    assert WindowsJob is not None
+
+Phase 7 — Fix conquer_env.py Naming Confusion
+Prerequisite: None.
+
+Step 7.1 — Rename and document
+Rename spirezero/conquer_env.py to spirezero/sim_factory.py. Content:
+python# spirezero/sim_factory.py
+"""
+Simulator factory for the sts_lightspeed C++ backend.
+
+The planner/STS_A20H_MASTER_PLAN.md references 'conquer-the-spire' as the
+recommended simulator. The actual backend used is 'sts_lightspeed' (BoxedCoffee),
+which is a separate C++ project with a compatible game model. This file provides
+the factory interface expected by scripts that reference STS_SIM_FACTORY.
+
+Usage:
+    export STS_SIM_FACTORY=spirezero.sim_factory:make_sim
+"""
+from __future__ import annotations
+from typing import Any
+from spirezero.lightspeed_env import LightspeedSimEnv
+from spirezero.sim_env import SimEnv
+
+def make_sim(**kwargs: Any) -> SimEnv:
+    return LightspeedSimEnv(**kwargs)
+
+# Preserved for any code that imports by old name
+LightspeedBackedSimEnv = LightspeedSimEnv
+Update spirezero/__init__.py:
+pythonfrom spirezero.sim_factory import make_sim
+Update all references in scripts/ and planner/ docs.
+
+Phase 8 — Fix the SHOP_ROOM / SHOP_SCREEN Masker Split
+Prerequisite: Phase 1 complete.
+
+Step 8.1 — Audit the two code paths
+The problem: when the sim exposes SHOP_ROOM with shop_open_=false, choice_list=["shop"], the masker hits the generic fallthrough and unmasks generic_choose_offset+0 (enter shop). When shop_open_=true, it exposes SHOP_SCREEN and _mask_shop runs. These are correct but need a test confirming they don't accidentally overlap.
+Step 8.2 — Add explicit tests
+python# In test_action_mask.py:
+class TestShop:
+    def test_shop_room_enter_is_legal(self):
+        obs = {
+            "screen_type": "SHOP_ROOM",
+            "screen_state": {},
+            "choice_list": ["shop"],
+            "available_commands": ["choose", "leave", "state"],
+            "gold": 99,
+            "keys": {"ruby": False},
+            "relics": [],
+            "potions": [],
+        }
+        mask = get_legal_action_mask(obs)
+        assert mask[cfg.generic_choose_offset + 0]  # enter shop
+        assert mask[cfg.generic_cancel()]            # leave
+
+    def test_shop_screen_affordable_card_legal(self):
+        obs = {
+            "screen_type": "SHOP_SCREEN",
+            "screen_state": {
+                "cards": [{"id": "Strike_R", "price": 50}],
+                "relics": [],
+                "potions": [],
+                "purge_available": False,
+                "purge_cost": -1,
+            },
+            "available_commands": ["choose", "leave", "state"],
+            "gold": 99,
+            "keys": {"ruby": False},
+            "relics": [],
+            "potions": [make_empty_potion_slot()] * 3,
+        }
+        mask = get_legal_action_mask(obs)
+        assert mask[cfg.shop_buy_card_index(0)]
+
+    def test_shop_screen_unaffordable_card_illegal(self):
+        obs = {
+            "screen_type": "SHOP_SCREEN",
+            "screen_state": {
+                "cards": [{"id": "Corruption", "price": 150}],
+                "relics": [],
+                "potions": [],
+                "purge_available": False,
+                "purge_cost": -1,
+            },
+            "available_commands": ["choose", "leave", "state"],
+            "gold": 99,
+            "keys": {"ruby": False},
+            "relics": [],
+            "potions": [],
+        }
+        mask = get_legal_action_mask(obs)
+        assert not mask[cfg.shop_buy_card_index(0)]
+
+Phase 9 — Resolve the Dual-Purpose filter_strict_obs_v1 Semantics
+Already addressed in Phase 1. The obs_filter.py decomposition makes the contract explicit. This phase just adds documentation.
+Step 9.1 — Add docstring to normalize_and_hash
+pythondef normalize_and_hash(obs_v1: JsonDict) -> str:
+    """
+    Produce a deterministic hash of the observable game state.
+
+    Pipeline: obs_v1 → filter_strict_obs_v1 → _strip_volatile → JSON → SHA256
+
+    filter_strict_obs_v1 retains seed_count_* fields for debugging.
+    _strip_volatile removes them (along with UUIDs etc.) before hashing,
+    so two states with identical game state but different RNG counter positions
+    hash identically.
+
+    Use this for: parity comparison, fixture next_obs_hash, trajectory step matching.
+    Do NOT use this to check if two full observations are identical — use
+    filter_strict_obs_v1 directly and compare dicts for debuggable diffs.
+    """
+    normalized = _strip_volatile(filter_strict_obs_v1(obs_v1))
+    payload = json.dumps(normalized, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+Phase 10 — Episode Boundary Handling in the Sim Env
+Prerequisite: Phase 3 complete. This is required before any RL training loop can work correctly.
+
+Step 10.1 — Define the terminal state contract
+Add to spirezero/sim_env.py:
+pythonclass TerminalObs(TypedDict):
+    screen_type: str      # "GAME_OVER" or "VICTORY"
+    terminal: bool        # always True
+    floor: int
+    act: int
+    ascension_level: int
+    class_: str
+    available_commands: list[str]
+Step 10.2 — Add is_terminal to the sim env protocol
+python# In SimEnv Protocol:
+def is_terminal(self, obs_v1: JsonDict) -> bool:
+    """Return True if obs_v1 represents an episode end state."""
+    ...
+Step 10.3 — Implement in LightspeedSimEnv
+pythondef is_terminal(self, obs_v1: JsonDict) -> bool:
+    st = str(obs_v1.get("screen_type", "")).upper()
+    return st in {"GAME_OVER", "COMPLETE", "VICTORY"}
+Step 10.4 — Add reset that doesn't require seed argument when restarting after terminal
+The current reset always requires seed. Add an overload:
+pythondef reset_same_seed(self) -> JsonDict:
+    """Restart from the same seed/class/ascension after a terminal state."""
+    if self._sim is None:
+        raise RuntimeError("No previous run to restart from")
+    # Re-create with same params
+    return self.reset(
+        seed=self._last_seed,
+        character_class=self._last_class,
+        ascension=self._last_ascension,
+    )
+Store _last_seed, _last_class, _last_ascension in reset.
+
+Phase 11 — commmod_entrypoint.py sys.argv Safety
+Prerequisite: None. Two-minute fix.
+
+Step 11.1
+python# commmod_entrypoint.py
+from __future__ import annotations
+import asyncio
+import sys
+from pathlib import Path
+
+def main() -> None:
+    root = Path(__file__).resolve().parent
+    sys.path.insert(0, str(root))
+    # Parse steps here so _main() doesn't need to re-read sys.argv
+    steps = int(sys.argv[1]) if len(sys.argv) > 1 else 1000
+    from spirezero.commmod_controller import CommModController, _main_with_steps
+    asyncio.run(_main_with_steps(steps))
+
+if __name__ == "__main__":
+    main()
+Add _main_with_steps(steps: int) to commmod_controller.py:
+pythonasync def _main_with_steps(steps: int) -> None:
+    controller = CommModController()
+    controller.send_command("ready")
+    await controller.run_smoke_test(steps=steps)
