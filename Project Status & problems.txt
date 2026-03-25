@@ -1604,3 +1604,4 @@ Progress log (repo updates)
 - DONE: lightspeed sim now fails loudly on unsupported multi-select CARD_SELECT (instead of silent stalls).
 - DONE: commmod_entrypoint now parses steps once and calls `_main_with_steps()`.
 - DONE: lightspeed sim GRID/CARD_SELECT now supports multi-select with confirm/cancel.
+- DONE: Removed outdated C++ TODO notes for REWARDS/CARD_SELECT mapping (now implemented).

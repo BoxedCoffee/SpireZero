@@ -1670,10 +1670,6 @@ private:
 
             ss["rewards"] = rewards;
 
-            // TODO: Map reward claiming to the obs_v1 action space. sts_lightspeed's REWARDS state
-            // uses GameAction to directly pick a card within a card reward, rather than presenting
-            // a two-step reward-list -> card-select flow like CommunicationMod.
-
         } else if (gc_.screenState == sts::ScreenState::CARD_SELECT) {
             py::list cards;
             for (int i = 0; i < gc_.info.toSelectCards.size(); ++i) {
@@ -1694,8 +1690,6 @@ private:
             ss["any_number"] = false;
             ss["confirm_up"] = grid_confirm_up_;
             ss["cancel_available"] = (gc_.curEvent == sts::Event::INVALID);
-
-            // TODO: Properly map CARD_SELECT semantics (including multi-select + confirm) to obs_v1.
 
         } else {
             // TODO: Map remaining non-combat screens to obs_v1 screen_state.

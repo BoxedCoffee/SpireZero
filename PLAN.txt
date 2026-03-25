@@ -18,7 +18,7 @@ HIGH (parity/simulator correctness risks)
    - Impact: simulator can diverge from real game; parity conclusions can be misleading.
    - Goal: trust engine-derived state after stepping Neow; avoid hardcoded side effects.
 
-4) Resolve known sim mapping gaps (C++ TODOs) [IN PROGRESS]
+4) Resolve known sim mapping gaps (C++ TODOs) [DONE]
    - DONE: Card reward overlay now reports `choose/skip/state` commands.
    - DONE: GRID/CARD_SELECT supports multi-select with confirm/cancel.
 
