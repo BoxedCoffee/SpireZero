@@ -1090,8 +1090,7 @@ public:
         if (gc_.screenState != sts::ScreenState::BATTLE || !bc_) {
             throw std::runtime_error("not in battle");
         }
-        const auto snapshot = sts::serialize_combat_state(gc_, *bc_);
-        return snapshot.dump();
+        return sts::serialize_combat_state_json(gc_, *bc_);
     }
 
     void load_combat_state(const std::string& snapshot_json) {
@@ -1107,7 +1106,7 @@ public:
         gc_.outcome = sts::GameOutcome::UNDECIDED;
 
         bc_ = std::make_unique<sts::BattleContext>();
-        sts::load_combat_state(gc_, *bc_, snapshot);
+        sts::load_combat_state_json(gc_, *bc_, snapshot_json);
         gc_.info.encounter = bc_->encounter;
 
         card_reward_open_ = false;
