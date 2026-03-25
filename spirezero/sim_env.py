@@ -12,6 +12,10 @@ class SimEnv(Protocol):
 
     def step(self, action_index: int) -> JsonDict: ...
 
+    def is_terminal(self, obs_v1: JsonDict) -> bool: ...
+
+    def reset_same_seed(self) -> JsonDict: ...
+
 
 @dataclass
 class NotImplementedSimEnv:
@@ -20,3 +24,9 @@ class NotImplementedSimEnv:
 
     def step(self, action_index: int) -> JsonDict:
         raise NotImplementedError("SimEnv.step not implemented yet")
+
+    def is_terminal(self, obs_v1: JsonDict) -> bool:
+        raise NotImplementedError("SimEnv.is_terminal not implemented yet")
+
+    def reset_same_seed(self) -> JsonDict:
+        raise NotImplementedError("SimEnv.reset_same_seed not implemented yet")

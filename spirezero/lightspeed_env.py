@@ -157,12 +157,20 @@ def _synthesize_available_commands(obs_v1: JsonDict) -> list[str]:
 @dataclass
 class LightspeedSimEnv(SimEnv):
     _sim: Any | None = None
+    _last_seed: int | None = None
+    _last_class: str | None = None
+    _last_ascension: int | None = None
 
     def reset(self, *, seed: int, character_class: str, ascension: int) -> JsonDict:
         try:
             import lightspeed_core  # type: ignore
 
             auto_resolve_neow = os.environ.get("STS_AUTO_RESOLVE_NEOW", "1").strip().lower() not in {"0", "false", "no"}
+
+            self._last_seed = int(seed)
+            self._last_class = str(character_class)
+            self._last_ascension = int(ascension)
+
             self._sim = lightspeed_core.Simulator(
                 int(seed),
                 str(character_class),
@@ -173,6 +181,11 @@ class LightspeedSimEnv(SimEnv):
             return self._to_obs_v1(raw)
         except Exception as e:
             raise RuntimeError(f"lightspeed_core reset failed: {e}") from e
+
+    def reset_same_seed(self) -> JsonDict:
+        if self._last_seed is None or self._last_class is None or self._last_ascension is None:
+            raise RuntimeError("No prior reset() call to replay")
+        return self.reset(seed=self._last_seed, character_class=self._last_class, ascension=self._last_ascension)
 
     def step(self, action_index: int) -> JsonDict:
         if self._sim is None:
@@ -202,3 +215,7 @@ class LightspeedSimEnv(SimEnv):
         obs_v1: JsonDict = raw_state
         obs_v1["available_commands"] = _synthesize_available_commands(obs_v1)
         return obs_v1
+
+    def is_terminal(self, obs_v1: JsonDict) -> bool:
+        st = str(obs_v1.get("screen_type", "")).upper()
+        return st in {"GAME_OVER", "COMPLETE", "VICTORY"}
