@@ -29,7 +29,7 @@ MEDIUM (robustness / maintainability)
    - Impact: not inherently wrong, but contract ambiguity causes debugging confusion.
    - Goal: explicitly separate “debug filtered obs” vs “hashable normalized obs”, or document the pipeline.
 
-6) De-risk `filter_strict_obs_v1` structure [PENDING]
+6) De-risk `filter_strict_obs_v1` structure [DONE]
    - Current state: large function with reused local names (not a bug today, but easy to break in refactors).
    - Goal: decompose or make variable naming unambiguous.
 

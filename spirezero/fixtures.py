@@ -151,39 +151,39 @@ def filter_strict_obs_v1(obs_v1: JsonDict) -> JsonDict:
 
                 cards = screen_state_in.get("cards")
                 if isinstance(cards, list):
-                    out_cards: list[JsonDict] = []
+                    shop_cards: list[JsonDict] = []
                     for it in cards:
                         if not isinstance(it, dict):
                             continue
                         price = it.get("price")
                         if not isinstance(price, int):
                             continue
-                        out_cards.append({"can_buy": price <= gold_for_shop})
-                    screen_state_out["cards"] = out_cards
+                        shop_cards.append({"can_buy": price <= gold_for_shop})
+                    screen_state_out["cards"] = shop_cards
 
                 relics_ss = screen_state_in.get("relics")
                 if isinstance(relics_ss, list):
-                    out_relics: list[JsonDict] = []
+                    shop_relics: list[JsonDict] = []
                     for it in relics_ss:
                         if not isinstance(it, dict):
                             continue
                         price = it.get("price")
                         if not isinstance(price, int):
                             continue
-                        out_relics.append({"can_buy": price <= gold_for_shop})
-                    screen_state_out["relics"] = out_relics
+                        shop_relics.append({"can_buy": price <= gold_for_shop})
+                    screen_state_out["relics"] = shop_relics
 
                 potions_ss = screen_state_in.get("potions")
                 if isinstance(potions_ss, list):
-                    out_potions: list[JsonDict] = []
+                    shop_potions: list[JsonDict] = []
                     for it in potions_ss:
                         if not isinstance(it, dict):
                             continue
                         price = it.get("price")
                         if not isinstance(price, int):
                             continue
-                        out_potions.append({"can_buy": has_empty_potion_slot and price <= gold_for_shop})
-                    screen_state_out["potions"] = out_potions
+                        shop_potions.append({"can_buy": has_empty_potion_slot and price <= gold_for_shop})
+                    screen_state_out["potions"] = shop_potions
 
                 purge_available = screen_state_in.get("purge_available")
                 purge_cost = screen_state_in.get("purge_cost")
@@ -332,7 +332,7 @@ def filter_strict_obs_v1(obs_v1: JsonDict) -> JsonDict:
         def filter_cards(cards_any: Any) -> list[JsonDict]:
             if not isinstance(cards_any, list):
                 return []
-            out_cards: list[JsonDict] = []
+            filtered_cards: list[JsonDict] = []
             for c in cards_any:
                 if not isinstance(c, dict):
                     continue
@@ -345,8 +345,8 @@ def filter_strict_obs_v1(obs_v1: JsonDict) -> JsonDict:
                 if not isinstance(has_target, bool):
                     continue
                 cd: JsonDict = {"id": cid, "type": ctype, "cost": cost, "has_target": has_target}
-                out_cards.append(cd)
-            return out_cards
+                filtered_cards.append(cd)
+            return filtered_cards
 
         combat_out["hand"] = filter_cards(combat_in.get("hand"))
 
