@@ -234,7 +234,7 @@ class ParityHarness:
     def _maybe_init_cpp(self) -> None:
         if self._cpp_sim is not None or self._seed is None:
             return
-        os.environ["STS_SIM_FACTORY"] = "spirezero.lightspeed_env:make_sim"
+        os.environ["STS_SIM_FACTORY"] = "spirezero.sim_factory:make_sim"
         os.environ["STS_AUTO_RESOLVE_NEOW"] = "0"
         self._cpp_sim = load_simulator(os.environ["STS_SIM_FACTORY"])
         self._cpp_obs = self._cpp_sim.reset(

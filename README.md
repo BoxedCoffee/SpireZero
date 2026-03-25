@@ -76,4 +76,12 @@ Control size (disable embedding `next_obs_v1` snapshots):
 ```bat
 set STS_TRAJ_INCLUDE_NEXT=0
 python scripts\make_trajectories.py
+
+## Default sim factory
+
+If you're using the included C++ lightspeed backend, use:
+
+```bat
+set STS_SIM_FACTORY=spirezero.sim_factory:make_sim
+```
 ```
