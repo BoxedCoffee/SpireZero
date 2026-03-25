@@ -522,10 +522,14 @@ class CommModController:
             f.write(b"\n")
 
 
-async def _main() -> None:
+async def _main_with_steps(steps: int) -> None:
     controller = CommModController()
     controller.send_command("ready")
-    await controller.run_smoke_test(steps=int(sys.argv[1]) if len(sys.argv) > 1 else 1000)
+    await controller.run_smoke_test(steps=int(steps))
+
+
+async def _main() -> None:
+    await _main_with_steps(int(sys.argv[1]) if len(sys.argv) > 1 else 1000)
 
 
 if __name__ == "__main__":

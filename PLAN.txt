@@ -20,7 +20,9 @@ HIGH (parity/simulator correctness risks)
 
 4) Resolve known sim mapping gaps (C++ TODOs) [IN PROGRESS]
    - DONE: Card reward overlay now reports `choose/skip/state` commands.
-   - DONE: CARD_SELECT multi-select now fails loudly (unsupported) instead of silently misbehaving.
+   - DONE: GRID/CARD_SELECT supports multi-select with confirm/cancel.
+
+9) commmod_entrypoint argv parsing safety [DONE]
    - `sim_build/lightspeed_core.cpp` has explicit TODOs around REWARDS two-step mapping and CARD_SELECT semantics.
    - Impact: stalls/desyncs can look like agent bugs but are unsupported sim screens.
    - Goal: implement missing mappings or fail loudly and mark unsupported trajectories.

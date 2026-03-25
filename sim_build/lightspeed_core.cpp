@@ -1675,11 +1675,6 @@ private:
             // a two-step reward-list -> card-select flow like CommunicationMod.
 
         } else if (gc_.screenState == sts::ScreenState::CARD_SELECT) {
-            if (gc_.info.toSelectCount != 1) {
-                throw std::runtime_error(
-                    "unsupported CARD_SELECT: toSelectCount=" + std::to_string(gc_.info.toSelectCount)
-                );
-            }
             py::list cards;
             for (int i = 0; i < gc_.info.toSelectCards.size(); ++i) {
                 py::dict c;
@@ -1688,7 +1683,13 @@ private:
                 cards.append(c);
             }
             ss["cards"] = cards;
-            ss["selected_cards"] = py::list();
+            py::list selected;
+            for (const int idx : grid_selected_idxs_) {
+                py::dict c;
+                c["uuid"] = idx;
+                selected.append(c);
+            }
+            ss["selected_cards"] = selected;
             ss["num_cards"] = gc_.info.toSelectCount;
             ss["any_number"] = false;
             ss["confirm_up"] = grid_confirm_up_;
@@ -1800,6 +1801,21 @@ PYBIND11_MODULE(lightspeed_core, m) {
             py::init<std::int64_t, std::string, int, int, int, int, int, bool>(),
             py::arg("seed"),
             py::arg("char_class"),
+            py::arg("ascension"),
+            py::arg("card_seed_count") = 0,
+            py::arg("merchant_seed_count") = 0,
+            py::arg("shop_card_rng_offset") = 0,
+            py::arg("shop_card_rng_advance") = 0,
+            py::arg("auto_resolve_neow") = true
+        )
+        .def("step", &Simulator::step, py::arg("action_index"))
+        .def("get_state_dict", &Simulator::get_state_dict)
+        .def("override_card_reward", &Simulator::override_card_reward, py::arg("card_ids"))
+        .def("set_card_blizz_randomizer", &Simulator::set_card_blizz_randomizer, py::arg("value"))
+        .def("serialize_combat_state", &Simulator::serialize_combat_state)
+        .def("load_combat_state", &Simulator::load_combat_state, py::arg("snapshot_json"));
+}
+   py::arg("char_class"),
             py::arg("ascension"),
             py::arg("card_seed_count") = 0,
             py::arg("merchant_seed_count") = 0,

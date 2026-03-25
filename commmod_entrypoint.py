@@ -9,9 +9,10 @@ def main() -> None:
     root = Path(__file__).resolve().parent
     sys.path.insert(0, str(root))
 
-    from spirezero.commmod_controller import _main
+    steps = int(sys.argv[1]) if len(sys.argv) > 1 else 1000
+    from spirezero.commmod_controller import _main_with_steps
 
-    asyncio.run(_main())
+    asyncio.run(_main_with_steps(steps))
 
 
 if __name__ == "__main__":
