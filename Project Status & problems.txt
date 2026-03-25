@@ -1589,3 +1589,14 @@ pythonasync def _main_with_steps(steps: int) -> None:
     controller = CommModController()
     controller.send_command("ready")
     await controller.run_smoke_test(steps=steps)
+---
+
+Progress log (repo updates)
+
+- DONE: Added `unittest` suite under `tests/` (mask, fixtures, controller, Windows import, sim factory, sim terminal).
+- DONE: Replaced `CommModController` hardcoded `cards_played_this_turn=3` fallback with a controller-side tracker (`spirezero/cards_played_tracker.py`).
+- DONE: Clarified hashing contract by adding `filter_hash_obs_v1()` and tests.
+- DONE: Removed Neow hardcoded state mutations from `sim_build/lightspeed_core.cpp`.
+- DONE: Fixed Windows LPVOID type (`ctypes.c_void_p`) and added tests.
+- DONE: Canonicalized sim factory (`spirezero/sim_factory.py`) and updated parity harness + README.
+- IN PROGRESS: C++ simulator TODO gaps (REWARDS and multi-select CARD_SELECT parity).

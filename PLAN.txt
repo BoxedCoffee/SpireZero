@@ -1,44 +1,44 @@
 Audit Checklist (severity-prioritized)
 
 CRITICAL (blocks trustworthy data)
-1) Fix CommModController Normality fallback
+1) Fix CommModController Normality fallback [DONE]
    - Current behavior: if engine-patched `combat_state.cards_played_this_turn` is missing, `spirezero/commmod_controller.py` sets it to 3.
    - Impact: under Normality, this can prevent any card plays and poison training/fixtures.
    - Goal: replace hardcoded fallback with a controller-side counter (or remove fallback and rely on masker fail-safe only).
    - Verification: unit tests covering Normality behavior + a smoke run that reaches combat.
 
-2) Add a minimal test harness
+2) Add a minimal test harness [DONE]
    - Current state: no `tests/` directory.
    - Impact: action masking mistakes silently poison data.
    - Goal: deterministic unit tests for `spirezero/action_mask.py`, `spirezero/fixtures.py`, and the Normality fallback behavior.
 
 HIGH (parity/simulator correctness risks)
-3) Remove/contain Neow hardcoding in `sim_build/lightspeed_core.cpp`
+3) Remove/contain Neow hardcoding in `sim_build/lightspeed_core.cpp` [DONE]
    - Current behavior: mutates gold/potion capacity/potions and also forces floor/room offsets after auto-resolving Neow.
    - Impact: simulator can diverge from real game; parity conclusions can be misleading.
    - Goal: trust engine-derived state after stepping Neow; avoid hardcoded side effects.
 
-4) Resolve known sim mapping gaps (C++ TODOs)
+4) Resolve known sim mapping gaps (C++ TODOs) [IN PROGRESS]
    - `sim_build/lightspeed_core.cpp` has explicit TODOs around REWARDS two-step mapping and CARD_SELECT semantics.
    - Impact: stalls/desyncs can look like agent bugs but are unsupported sim screens.
    - Goal: implement missing mappings or fail loudly and mark unsupported trajectories.
 
 MEDIUM (robustness / maintainability)
-5) Clarify fixtures filtering contracts
+5) Clarify fixtures filtering contracts [DONE]
    - Current state: `filter_strict_obs_v1` includes `seed_count_*` but `normalize_and_hash` strips them via `_VOLATILE_KEYS`.
    - Impact: not inherently wrong, but contract ambiguity causes debugging confusion.
    - Goal: explicitly separate “debug filtered obs” vs “hashable normalized obs”, or document the pipeline.
 
-6) De-risk `filter_strict_obs_v1` structure
+6) De-risk `filter_strict_obs_v1` structure [PENDING]
    - Current state: large function with reused local names (not a bug today, but easy to break in refactors).
    - Goal: decompose or make variable naming unambiguous.
 
 LOW (small correctness / onboarding)
-7) Windows import stability
+7) Windows import stability [DONE]
    - `spirezero/windows_job.py` uses `wintypes.LPVOID`, which can fail on some Python/Windows builds.
    - Goal: use `ctypes.c_void_p`.
 
-8) Naming clarity
+8) Naming clarity [DONE]
    - `spirezero/conquer_env.py` is an alias to `LightspeedSimEnv`; name can mislead onboarding.
    - Goal: rename/alias with clearer intent (optional).
 
@@ -46,7 +46,14 @@ Notes from audit (updates vs earlier writeups)
 - SHOP_ROOM vs SHOP_SCREEN mismatch is likely overstated for the current lightspeed path: `sim_build/lightspeed_core.cpp` maps `ScreenState::SHOP_ROOM` to `screen_type="SHOP_SCREEN"`, so `SHOP_ROOM` generally will not surface from that backend.
 
 Recommended Execution Order (updated)
-PhaseWhatBlocks0Test infrastructure + minimal unit testsEverything1Fix CommModController cards_played fallbackTrustworthy Normality traces + data2Clarify fixtures filtering/hash contractsStable hashing + debuggable parity dumps3C++: remove/contain Neow hardcodingSimulator correctness across characters/seeds4C++: address TODO gaps or fail loudlyParity harness reliability5Windows LPVOID fixWindows stability6Rename/alias conquer_env.pyOnboarding clarity
+PhaseWhatBlocks0Test infrastructure + minimal unit testsEverything [DONE]
+1Fix CommModController cards_played fallbackTrustworthy Normality traces + data [DONE]
+2Clarify fixtures filtering/hash contractsStable hashing + debuggable parity dumps [DONE]
+3C++: remove/contain Neow hardcodingSimulator correctness across characters/seeds [DONE]
+4C++: address TODO gaps or fail loudlyParity harness reliability [IN PROGRESS]
+5Windows LPVOID fixWindows stability [DONE]
+6Rename/alias conquer_env.pyOnboarding clarity [DONE]
+7SimEnv terminal boundary helpersTraining loop correctness [DONE]
 
 ---
 
