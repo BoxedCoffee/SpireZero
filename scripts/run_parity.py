@@ -63,6 +63,7 @@ def main() -> int:
     parser.add_argument("--launcher-window-title", type=str, default="ModTheSpire")
     parser.add_argument("--launcher-play-button", type=str, default="Play")
     parser.add_argument("--auto-play-timeout", type=float, default=30.0)
+    parser.add_argument("--resume-from", type=str, default="")
     parser.add_argument("--out-root", type=str, default=str(Path(__file__).resolve().parents[1] / "logs" / "parity"))
     args = parser.parse_args()
 
@@ -97,7 +98,17 @@ def main() -> int:
         sys.stderr.write(f"missing entrypoint: {entrypoint}\n")
         return 2
 
-    command = f"{python_exe} -u {entrypoint} --plan {plan_path}"
+    command_parts = [
+        str(python_exe),
+        "-u",
+        str(entrypoint),
+        "--plan",
+        str(plan_path),
+    ]
+    resume_from = str(args.resume_from).strip()
+    if resume_from:
+        command_parts.extend(["--resume-from", resume_from])
+    command = " ".join(command_parts)
     config_path = _write_commmod_config(command=command, timeout_s=int(args.timeout))
 
     if args.launch:

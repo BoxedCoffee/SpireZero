@@ -58,6 +58,7 @@ class ParityHarness:
         *,
         phases: list[PhaseConfig],
         cfg: HarnessConfig,
+        resume_from: Path | None = None,
         stdin: TextIO | None = None,
         stdout: TextIO | None = None,
     ) -> None:
@@ -86,6 +87,11 @@ class ParityHarness:
         self._out_path.parent.mkdir(parents=True, exist_ok=True)
 
         self._rng: random.Random | None = None
+
+        self._prev_in_combat = False
+        self._combat_snapshot_json: str | None = None
+        self._resume_snapshot_json = resume_from.read_text(encoding="utf-8") if resume_from else None
+        self._resume_applied = False
 
     def _log(self, record: JsonDict) -> None:
         with self._out_path.open("ab") as f:
@@ -156,6 +162,48 @@ class ParityHarness:
         self._cpp_obs = None
         self._actions = []
         self._rng = None
+        self._prev_in_combat = False
+        self._combat_snapshot_json = None
+        self._resume_applied = False
+
+    def _maybe_capture_combat_snapshot(self, obs_v1: JsonDict) -> None:
+        in_combat = isinstance(obs_v1.get("combat_state"), dict)
+        if not in_combat:
+            self._prev_in_combat = False
+            self._combat_snapshot_json = None
+            return
+        first_seen = not self._prev_in_combat
+        self._prev_in_combat = True
+
+        if self._cpp_sim is None:
+            return
+
+        if first_seen and self._resume_snapshot_json is not None and not self._resume_applied:
+            try:
+                self._cpp_obs = self._cpp_sim.load_combat_state(self._resume_snapshot_json)
+                self._combat_snapshot_json = self._resume_snapshot_json
+            except Exception:
+                pass
+            self._resume_applied = True
+            return
+
+        if self._combat_snapshot_json is not None:
+            return
+
+        try:
+            self._combat_snapshot_json = self._cpp_sim.serialize_combat_state()
+        except Exception:
+            self._combat_snapshot_json = None
+
+    def _maybe_dump_snapshot_on_fail(self, *, fail_step_idx: int, java_obs: JsonDict) -> None:
+        if not isinstance(java_obs.get("combat_state"), dict):
+            return
+        if self._combat_snapshot_json is None:
+            return
+        snap_path = self._cfg.out_dir / f"snap_step_{fail_step_idx}.json"
+        if snap_path.exists():
+            return
+        snap_path.write_text(self._combat_snapshot_json, encoding="utf-8")
 
     def _start_next_run(self) -> str | None:
         phase = self._current_phase()
@@ -311,6 +359,7 @@ class ParityHarness:
                         "actions": list(self._actions),
                     }
                     fail_path.write_text(json.dumps(fail, sort_keys=True, indent=2), encoding="utf-8")
+                    self._maybe_dump_snapshot_on_fail(fail_step_idx=pending.step_idx, java_obs=java_next)
                     if self._failures >= self._cfg.max_failures:
                         return 2
 
@@ -352,6 +401,8 @@ class ParityHarness:
 
             self._maybe_init_cpp()
 
+            self._maybe_capture_combat_snapshot(obs_v1)
+
             phase = self._current_phase()
             if phase is None or self._seed is None:
                 self._send("STATE")
@@ -361,6 +412,9 @@ class ParityHarness:
             act_i = int(act) if isinstance(act, int) else 0
             parity_enabled = act_i <= phase.max_act
             if phase.name == "sweep" and act_i > self._cfg.suicide_after_act:
+                parity_enabled = False
+
+            if self._resume_snapshot_json is not None and not self._resume_applied:
                 parity_enabled = False
 
             java_obs_hash = None
@@ -382,6 +436,7 @@ class ParityHarness:
                         "actions": list(self._actions),
                     }
                     fail_path.write_text(json.dumps(fail, sort_keys=True, indent=2), encoding="utf-8")
+                    self._maybe_dump_snapshot_on_fail(fail_step_idx=self._step_idx, java_obs=obs_v1)
                     if self._failures >= self._cfg.max_failures:
                         return 2
                 else:
@@ -402,6 +457,7 @@ class ParityHarness:
                             "actions": list(self._actions),
                         }
                         fail_path.write_text(json.dumps(fail, sort_keys=True, indent=2), encoding="utf-8")
+                        self._maybe_dump_snapshot_on_fail(fail_step_idx=self._step_idx, java_obs=obs_v1)
                         if self._failures >= self._cfg.max_failures:
                             return 2
 
@@ -482,9 +538,13 @@ def _load_plan(path: Path) -> tuple[list[PhaseConfig], HarnessConfig]:
 async def _main(argv: list[str]) -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--plan", type=str, required=True)
+    parser.add_argument("--resume-from", type=str, default="")
     args = parser.parse_args(argv)
 
     phases, cfg = _load_plan(Path(args.plan))
-    harness = ParityHarness(phases=phases, cfg=cfg)
+    resume_from = Path(args.resume_from) if str(args.resume_from).strip() else None
+    if resume_from is not None and not resume_from.exists():
+        raise SystemExit(2)
+    harness = ParityHarness(phases=phases, cfg=cfg, resume_from=resume_from)
     code = await harness.run()
     raise SystemExit(code)

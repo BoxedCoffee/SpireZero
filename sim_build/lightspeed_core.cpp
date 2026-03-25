@@ -6,11 +6,13 @@
 #include <cctype>
 #include <cstdint>
 #include <memory>
+#include <nlohmann/json.hpp>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 #include <combat/BattleContext.h>
+#include <combat/CombatSnapshot.h>
 #include <combat/CardInstance.h>
 #include <combat/Monster.h>
 #include <combat/MonsterGroup.h>
@@ -1083,6 +1085,44 @@ public:
         gc_.cardRarityFactor = value;
     }
 
+    std::string serialize_combat_state() {
+        sync_battle_state();
+        if (gc_.screenState != sts::ScreenState::BATTLE || !bc_) {
+            throw std::runtime_error("not in battle");
+        }
+        const auto snapshot = sts::serialize_combat_state(gc_, *bc_);
+        return snapshot.dump();
+    }
+
+    void load_combat_state(const std::string& snapshot_json) {
+        const auto snapshot = nlohmann::json::parse(snapshot_json);
+        const auto& gcj = snapshot.at("gc");
+        const auto seed = gcj.at("seed").get<std::uint64_t>();
+        const auto cc = static_cast<sts::CharacterClass>(gcj.at("cc").get<int>());
+        const auto ascension = gcj.at("ascension").get<int>();
+
+        gc_ = sts::GameContext(cc, seed, ascension);
+        gc_.screenState = sts::ScreenState::BATTLE;
+        gc_.curRoom = sts::Room::MONSTER;
+        gc_.outcome = sts::GameOutcome::UNDECIDED;
+
+        bc_ = std::make_unique<sts::BattleContext>();
+        sts::load_combat_state(gc_, *bc_, snapshot);
+        gc_.info.encounter = bc_->encounter;
+
+        card_reward_open_ = false;
+        card_reward_group_idx_ = -1;
+        shop_open_ = false;
+        shop_initialized_ = false;
+        neow_talk_pending_ = false;
+        neow_leave_pending_ = false;
+        event_leave_pending_ = false;
+        grid_confirm_up_ = false;
+        grid_selected_idx_ = -1;
+        grid_from_rest_ = false;
+        campfire_proceed_pending_ = false;
+    }
+
 private:
     sts::GameContext gc_;
     std::unique_ptr<sts::BattleContext> bc_;
@@ -1745,5 +1785,7 @@ PYBIND11_MODULE(lightspeed_core, m) {
         .def("step", &Simulator::step, py::arg("action_index"))
         .def("get_state_dict", &Simulator::get_state_dict)
         .def("override_card_reward", &Simulator::override_card_reward, py::arg("card_ids"))
-        .def("set_card_blizz_randomizer", &Simulator::set_card_blizz_randomizer, py::arg("value"));
+        .def("set_card_blizz_randomizer", &Simulator::set_card_blizz_randomizer, py::arg("value"))
+        .def("serialize_combat_state", &Simulator::serialize_combat_state)
+        .def("load_combat_state", &Simulator::load_combat_state, py::arg("snapshot_json"));
 }

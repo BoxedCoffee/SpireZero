@@ -184,6 +184,18 @@ class LightspeedSimEnv(SimEnv):
         except Exception as e:
             raise RuntimeError(f"lightspeed_core step failed: {e}") from e
 
+    def serialize_combat_state(self) -> str:
+        if self._sim is None:
+            raise RuntimeError("Simulator not initialized; call reset() first")
+        return str(self._sim.serialize_combat_state())
+
+    def load_combat_state(self, snapshot_json: str) -> JsonDict:
+        if self._sim is None:
+            raise RuntimeError("Simulator not initialized; call reset() first")
+        self._sim.load_combat_state(str(snapshot_json))
+        raw = self._sim.get_state_dict()
+        return self._to_obs_v1(raw)
+
     def _to_obs_v1(self, raw_state: Any) -> JsonDict:
         if not isinstance(raw_state, dict):
             raise TypeError(f"lightspeed_core.get_state_dict() must return dict, got {type(raw_state)}")

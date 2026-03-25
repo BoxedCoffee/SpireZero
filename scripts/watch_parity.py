@@ -73,6 +73,8 @@ def main() -> int:
     parser.add_argument("--launcher-window-title", type=str, default="ModTheSpire")
     parser.add_argument("--launcher-play-button", type=str, default="Play")
 
+    parser.add_argument("--resume-from", type=str, default="")
+
     parser.add_argument("--stall-timeout", type=float, default=90.0)
     parser.add_argument("--restart-delay", type=float, default=2.0)
     parser.add_argument("--max-restarts", type=int, default=9999)
@@ -137,6 +139,9 @@ def main() -> int:
             "--out-root",
             str(out_root),
         ]
+        resume_from = str(args.resume_from).strip()
+        if resume_from:
+            cmd.extend(["--resume-from", resume_from])
         for s in args.deep_seed:
             cmd.extend(["--deep-seed", str(int(s))])
 
@@ -151,7 +156,16 @@ def main() -> int:
             sys.stderr.write(f"missing plan.json: {plan_path}\n")
             return 2
 
-        command = f"{python_exe} -u {entrypoint} --plan {plan_path}"
+        command_parts = [
+            str(python_exe),
+            "-u",
+            str(entrypoint),
+            "--plan",
+            str(plan_path),
+        ]
+        if resume_from:
+            command_parts.extend(["--resume-from", resume_from])
+        command = " ".join(command_parts)
         _write_commmod_config(command=command, timeout_s=int(args.timeout))
 
         with WindowsJob() as job:
