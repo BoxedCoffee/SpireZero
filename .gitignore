@@ -19,6 +19,8 @@ checkpoints/
 rollouts/
 fixtures/
 trajectories/
+GOG/
+tmp_archive/
 
 *.log
 *.zip

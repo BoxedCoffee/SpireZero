@@ -58,7 +58,9 @@ def _unescape_windows_path(p: str) -> str:
 
 
 def main() -> int:
-    game_dir = Path(os.environ.get("STS_GAME_DIR", r"C:\\GOG\\SlayTheSpire"))
+    repo_root = Path(__file__).resolve().parents[1]
+    default_game_dir = repo_root / "GOG" / "SlayTheSpire"
+    game_dir = Path(os.environ.get("STS_GAME_DIR", str(default_game_dir)))
     mods_dir = Path(os.environ.get("STS_MODS_DIR", str(game_dir / "mods")))
     local_appdata = Path(os.environ.get("LOCALAPPDATA", ""))
 
@@ -106,7 +108,6 @@ def main() -> int:
     except Exception as e:
         checks.append(CheckResult(False, f"MISSING: numpy import failed ({e})"))
 
-    repo_root = Path(__file__).resolve().parents[1]
     sys.path.insert(0, str(repo_root))
 
     try:

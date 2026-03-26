@@ -13,7 +13,9 @@ def main() -> int:
     ap.add_argument("--timeout", type=float, default=60.0)
     args = ap.parse_args()
 
-    sts_dir = Path(r"C:\GOG\SlayTheSpire")
+    repo_root = Path(__file__).resolve().parents[1]
+    default_game_dir = repo_root / "GOG" / "SlayTheSpire"
+    sts_dir = Path(os.environ.get("STS_GAME_DIR", str(default_game_dir)))
     out_path = sts_dir / "relic_pool_dump_commmod.txt"
     if out_path.exists():
         out_path.unlink()

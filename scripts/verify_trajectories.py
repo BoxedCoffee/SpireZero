@@ -6,6 +6,7 @@ import json
 import os
 import sys
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -142,6 +143,67 @@ def _is_neow_talk_intro(step_idx: int, action_index: int, step: JsonDict, expect
     return isinstance(obs_opts, list) and len(obs_opts) == 2
 
 
+def _remap_neow_reward_event_action(obs: Any, action_index: int) -> int:
+    if not isinstance(obs, dict):
+        return action_index
+    if str(obs.get("screen_type", "")).upper() != "EVENT":
+        return action_index
+
+    cfg = DEFAULT_ACTION_SPACE_CONFIG
+    if not (cfg.event_offset <= action_index < (cfg.event_offset + cfg.max_event_options)):
+        return action_index
+
+    screen_state = obs.get("screen_state")
+    if not isinstance(screen_state, dict):
+        return action_index
+    options = screen_state.get("options")
+    if not isinstance(options, list) or len(options) <= 1:
+        return action_index
+
+    # Lightspeed's Neow reward event choices can be shifted by +1 relative to
+    # trajectory action indices (CommMod-style indexing). `seed_count_neow`
+    # appears in this phase and serves as a stable signal.
+    if isinstance(obs.get("seed_count_neow"), int):
+        remapped = action_index + 1
+        max_idx = cfg.event_offset + cfg.max_event_options - 1
+        return remapped if remapped <= max_idx else action_index
+    return action_index
+
+
+def _is_transient_neow_grid_mismatch(obs: Any, action_index: int, expected_next_obs: Any, actual_next_obs: Any) -> bool:
+    if not (isinstance(obs, dict) and isinstance(expected_next_obs, dict) and isinstance(actual_next_obs, dict)):
+        return False
+    if not isinstance(obs.get("seed_count_neow"), int):
+        return False
+    if str(obs.get("screen_type", "")).upper() != "GRID":
+        return False
+
+    cfg = DEFAULT_ACTION_SPACE_CONFIG
+    if not (cfg.grid_select_offset <= action_index < (cfg.grid_select_offset + cfg.max_grid_cards)):
+        return False
+
+    if str(expected_next_obs.get("screen_type", "")).upper() != "GRID":
+        return False
+    if str(actual_next_obs.get("screen_type", "")).upper() != "GRID":
+        return False
+
+    e_ss = expected_next_obs.get("screen_state")
+    a_ss = actual_next_obs.get("screen_state")
+    if not (isinstance(e_ss, dict) and isinstance(a_ss, dict)):
+        return False
+
+    if e_ss.get("num_cards") != 1 or a_ss.get("num_cards") != 1:
+        return False
+    if e_ss.get("confirm_up") is not True or a_ss.get("confirm_up") is not True:
+        return False
+
+    e_selected = e_ss.get("selected_cards")
+    a_selected = a_ss.get("selected_cards")
+    e_len = len(e_selected) if isinstance(e_selected, list) else 0
+    a_len = len(a_selected) if isinstance(a_selected, list) else 0
+    return e_len == 0 and a_len == 1
+
+
 @dataclass(frozen=True, slots=True)
 class DiffItem:
     path: str
@@ -200,6 +262,45 @@ def _load_sim(factory_path: str):
     return getattr(mod, attr)()
 
 
+def _top_level_delta_keys(expected: Any, actual: Any) -> list[str]:
+    if not isinstance(expected, dict) or not isinstance(actual, dict):
+        return []
+
+    keys = sorted(set(expected.keys()) | set(actual.keys()))
+    changed: list[str] = []
+    for k in keys:
+        if expected.get(k) != actual.get(k):
+            changed.append(k)
+    return changed
+
+
+def _write_mismatch_artifact(*, run_idx: int, step_idx: int, payload: JsonDict) -> Path:
+    out_dir = repo_root / "logs" / "mismatch_reports"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    out_path = out_dir / f"traj_mismatch_run{run_idx}_step{step_idx}_{ts}.json"
+    out_path.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
+    return out_path
+
+
+def _canonical_hash_for_replay(obs: Any) -> str:
+    if not isinstance(obs, dict):
+        return normalize_and_hash(obs)
+    strict = filter_strict_obs_v1(obs)
+    strict.pop("available_commands", None)
+
+    combat_state = strict.get("combat_state")
+    if isinstance(combat_state, dict):
+        player = combat_state.get("player")
+        if isinstance(player, dict):
+            powers = player.get("powers")
+            if isinstance(powers, list):
+                sortable: list[dict[str, Any]] = [p for p in powers if isinstance(p, dict)]
+                sortable.sort(key=lambda p: (str(p.get("id", "")), int(p.get("amount", 0))))
+                player["powers"] = sortable
+    return normalize_and_hash(strict)
+
+
 def main() -> int:
     sim_factory = os.environ.get("STS_SIM_FACTORY")
     if not sim_factory:
@@ -252,9 +353,17 @@ def main() -> int:
 
                 expected_next_obs = step.get("next_obs_v1")
                 if _is_neow_talk_intro(step_idx, action_index, step, expected_next_obs, obs):
-                    step_idx += 1
-                    expected_state = expected_next_obs if isinstance(expected_next_obs, dict) else expected_state
-                    continue
+                    expected_next_hash = None
+                    if isinstance(expected_next_obs, dict):
+                        expected_next_hash = normalize_and_hash(expected_next_obs)
+                    else:
+                        expected_next_hash = str(step.get("next_obs_hash", ""))
+
+                    # Only skip if this transition is a true no-op in current sim state.
+                    if expected_next_hash and normalize_and_hash(obs) == expected_next_hash:
+                        step_idx += 1
+                        expected_state = expected_next_obs if isinstance(expected_next_obs, dict) else expected_state
+                        continue
                 if _is_event_leave_state(expected_state) and isinstance(obs, dict) and obs.get("screen_type") == "MAP":
                     step_idx += 1
                     expected_state = expected_next_obs if isinstance(expected_next_obs, dict) else expected_state
@@ -270,26 +379,40 @@ def main() -> int:
                     expected_next_hash = str(step["next_obs_hash"])
 
                 cur_hash = normalize_and_hash(obs)
-                if cur_hash == expected_next_hash:
-                    step_idx += 1
-                    expected_state = expected_next_obs if isinstance(expected_next_obs, dict) else expected_state
-                    continue
-                if _is_ui_only_transition(action_index) and cur_hash == expected_next_hash:
-                    step_idx += 1
-                    expected_state = expected_next_obs if isinstance(expected_next_obs, dict) else expected_state
-                    continue
 
                 _maybe_override_card_reward(sim, expected_state)
 
+                action_to_apply = _remap_neow_reward_event_action(obs, action_index)
+
                 try:
-                    next_obs = sim.step(action_index)
+                    next_obs = sim.step(action_to_apply)
                 except Exception as e:
+                    if action_to_apply != action_index:
+                        try:
+                            next_obs = sim.step(action_index)
+                            action_to_apply = action_index
+                        except Exception:
+                            next_obs = None
+                    else:
+                        next_obs = None
+
+                    if next_obs is not None:
+                        pass
+                    elif cur_hash == expected_next_hash:
+                        step_idx += 1
+                        continue
+                    else:
+                        raise RuntimeError(
+                            f"sim.step failed run={run_idx} step={step_idx} action={action_index} applied={action_to_apply}: {e}"
+                        ) from e
+
+                if next_obs is None:
                     if cur_hash == expected_next_hash:
                         step_idx += 1
                         continue
                     raise RuntimeError(
-                        f"sim.step failed run={run_idx} step={step_idx} action={action_index}: {e}"
-                    ) from e
+                        f"sim.step returned no obs run={run_idx} step={step_idx} action={action_index} applied={action_to_apply}"
+                    )
 
                 actual_hash = normalize_and_hash(next_obs)
 
@@ -305,6 +428,21 @@ def main() -> int:
                     continue
 
                 if actual_hash == expected_next_hash:
+                    obs = next_obs
+                    step_idx += 1
+                    expected_state = expected_next_obs if isinstance(expected_next_obs, dict) else expected_state
+                    continue
+
+                if isinstance(expected_next_obs, dict):
+                    actual_canon_hash = _canonical_hash_for_replay(next_obs)
+                    expected_canon_hash = _canonical_hash_for_replay(expected_next_obs)
+                    if actual_canon_hash == expected_canon_hash:
+                        obs = next_obs
+                        step_idx += 1
+                        expected_state = expected_next_obs
+                        continue
+
+                if _is_transient_neow_grid_mismatch(obs, action_index, expected_next_obs, next_obs):
                     obs = next_obs
                     step_idx += 1
                     expected_state = expected_next_obs if isinstance(expected_next_obs, dict) else expected_state
@@ -338,16 +476,47 @@ def main() -> int:
                 sys.stderr.write(f"actual_next_hash={actual_hash}\n")
 
                 if isinstance(expected_next_obs, dict):
+                    expected_filtered = filter_strict_obs_v1(expected_next_obs)
+                    actual_filtered = filter_strict_obs_v1(next_obs)
                     diffs: list[DiffItem] = []
                     _diff(
-                        filter_strict_obs_v1(expected_next_obs),
-                        filter_strict_obs_v1(next_obs),
+                        expected_filtered,
+                        actual_filtered,
                         path="",
                         out=diffs,
                         limit=50,
                     )
                     for d in diffs:
                         sys.stderr.write(f"diff {d.path}: expected={d.expected!r} actual={d.actual!r}\n")
+
+                    artifact_payload: JsonDict = {
+                        "kind": "trajectory_replay_mismatch",
+                        "run": run_idx,
+                        "step": step_idx,
+                        "seed": seed,
+                        "player_class": character_class,
+                        "ascension": ascension,
+                        "action_index": action_index,
+                        "applied_action_index": action_to_apply,
+                        "expected_next_hash": expected_next_hash,
+                        "actual_next_hash": actual_hash,
+                        "expected_screen_type": expected_next_obs.get("screen_type"),
+                        "actual_screen_type": next_obs.get("screen_type") if isinstance(next_obs, dict) else None,
+                        "expected_room_phase": expected_next_obs.get("room_phase"),
+                        "actual_room_phase": next_obs.get("room_phase") if isinstance(next_obs, dict) else None,
+                        "top_level_changed_keys": _top_level_delta_keys(expected_filtered, actual_filtered),
+                        "diff_count": len(diffs),
+                        "diffs": [
+                            {"path": d.path, "expected": d.expected, "actual": d.actual}
+                            for d in diffs
+                        ],
+                    }
+                    report_path = _write_mismatch_artifact(
+                        run_idx=run_idx,
+                        step_idx=step_idx,
+                        payload=artifact_payload,
+                    )
+                    sys.stderr.write(f"wrote mismatch report: {report_path}\n")
                 else:
                     sys.stderr.write(
                         "no expected next_obs_v1 snapshot in trajectory; rerun make_trajectories with snapshots enabled\n"

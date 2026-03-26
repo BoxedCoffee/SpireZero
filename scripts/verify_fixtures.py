@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import sys
@@ -32,11 +33,21 @@ def main() -> int:
     sim = load_simulator(sim_factory)
 
     report = verify_fixtures(sim, fixtures)
+
+    failures: list[dict[str, object]] = []
+    for f in report.failures:
+        if dataclasses.is_dataclass(f):
+            failures.append(dataclasses.asdict(f))
+        elif isinstance(f, dict):
+            failures.append(f)
+        else:
+            failures.append({"value": repr(f)})
+
     out = {
         "total": report.total,
         "passed": report.passed,
         "failed": report.failed,
-        "failures": [f.__dict__ for f in report.failures],
+        "failures": failures,
     }
     print(json.dumps(out, indent=2))
 

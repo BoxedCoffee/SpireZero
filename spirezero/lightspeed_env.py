@@ -213,7 +213,13 @@ class LightspeedSimEnv(SimEnv):
         if not isinstance(raw_state, dict):
             raise TypeError(f"lightspeed_core.get_state_dict() must return dict, got {type(raw_state)}")
         obs_v1: JsonDict = raw_state
-        obs_v1["available_commands"] = _synthesize_available_commands(obs_v1)
+        cmds = obs_v1.get("available_commands")
+        if (
+            not isinstance(cmds, list)
+            or not all(isinstance(c, str) for c in cmds)
+            or len(cmds) == 0
+        ):
+            obs_v1["available_commands"] = _synthesize_available_commands(obs_v1)
         return obs_v1
 
     def is_terminal(self, obs_v1: JsonDict) -> bool:

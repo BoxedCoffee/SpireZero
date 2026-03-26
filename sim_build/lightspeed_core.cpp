@@ -1405,6 +1405,7 @@ private:
         py::dict ss;
         ss["can_pick_zero"] = static_cast<bool>(bc.cardSelectInfo.canPickZero);
         ss["max_cards"] = bc.cardSelectInfo.pickCount;
+        ss["card_select_task"] = sts::cardSelectTaskStrings[static_cast<int>(bc.cardSelectInfo.cardSelectTask)];
 
         py::list hand;
         if (bc.cardSelectInfo.cardSelectTask == sts::CardSelectTask::ARMAMENTS) {
@@ -1680,9 +1681,9 @@ private:
             }
             ss["cards"] = cards;
             py::list selected;
-            for (const int idx : grid_selected_idxs_) {
+            if (grid_selected_idx_ >= 0) {
                 py::dict c;
-                c["uuid"] = idx;
+                c["uuid"] = grid_selected_idx_;
                 selected.append(c);
             }
             ss["selected_cards"] = selected;
@@ -1795,21 +1796,6 @@ PYBIND11_MODULE(lightspeed_core, m) {
             py::init<std::int64_t, std::string, int, int, int, int, int, bool>(),
             py::arg("seed"),
             py::arg("char_class"),
-            py::arg("ascension"),
-            py::arg("card_seed_count") = 0,
-            py::arg("merchant_seed_count") = 0,
-            py::arg("shop_card_rng_offset") = 0,
-            py::arg("shop_card_rng_advance") = 0,
-            py::arg("auto_resolve_neow") = true
-        )
-        .def("step", &Simulator::step, py::arg("action_index"))
-        .def("get_state_dict", &Simulator::get_state_dict)
-        .def("override_card_reward", &Simulator::override_card_reward, py::arg("card_ids"))
-        .def("set_card_blizz_randomizer", &Simulator::set_card_blizz_randomizer, py::arg("value"))
-        .def("serialize_combat_state", &Simulator::serialize_combat_state)
-        .def("load_combat_state", &Simulator::load_combat_state, py::arg("snapshot_json"));
-}
-   py::arg("char_class"),
             py::arg("ascension"),
             py::arg("card_seed_count") = 0,
             py::arg("merchant_seed_count") = 0,

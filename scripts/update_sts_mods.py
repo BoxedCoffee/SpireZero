@@ -92,7 +92,9 @@ def update_mod(spec: ModSpec, *, token: str | None) -> tuple[bool, str]:
 
 
 def main() -> int:
-    game_dir = Path(os.environ.get("STS_GAME_DIR", r"C:\GOG\SlayTheSpire"))
+    repo_root = Path(__file__).resolve().parents[1]
+    default_game_dir = repo_root / "GOG" / "SlayTheSpire"
+    game_dir = Path(os.environ.get("STS_GAME_DIR", str(default_game_dir)))
     mods_dir = Path(os.environ.get("STS_MODS_DIR", str(game_dir / "mods")))
 
     token = os.environ.get("GITHUB_TOKEN")

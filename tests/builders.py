@@ -9,15 +9,17 @@ def make_card(
     type: str = "ATTACK",
     cost: int = 1,
     has_target: bool = True,
-    is_playable: bool = True,
+    is_playable: bool | None = True,
 ) -> dict[str, Any]:
-    return {
+    d: dict[str, Any] = {
         "id": id,
         "type": type,
         "cost": cost,
         "has_target": has_target,
-        "is_playable": is_playable,
     }
+    if is_playable is not None:
+        d["is_playable"] = is_playable
+    return d
 
 
 def make_monster(

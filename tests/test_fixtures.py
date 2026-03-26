@@ -28,6 +28,16 @@ class TestNormalizeAndHash(unittest.TestCase):
         obs2 = make_combat_obs(hand=[{**make_card(), "uuid": "abc-123"}])
         self.assertEqual(normalize_and_hash(obs1), normalize_and_hash(obs2))
 
+    def test_relic_order_does_not_affect_hash(self) -> None:
+        obs1 = make_combat_obs(relics=[{"id": "Burning Blood", "counter": -1}, {"id": "Akabeko", "counter": -1}])
+        obs2 = make_combat_obs(relics=[{"id": "Akabeko", "counter": -1}, {"id": "Burning Blood", "counter": -1}])
+        self.assertEqual(normalize_and_hash(obs1), normalize_and_hash(obs2))
+
+    def test_available_command_order_does_not_affect_hash(self) -> None:
+        obs1 = make_combat_obs(available_commands=["state", "play", "end"])
+        obs2 = make_combat_obs(available_commands=["end", "state", "play"])
+        self.assertEqual(normalize_and_hash(obs1), normalize_and_hash(obs2))
+
 
 if __name__ == "__main__":
     unittest.main()

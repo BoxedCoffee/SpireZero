@@ -8,10 +8,33 @@ from pathlib import Path
 from typing import Any, Iterable, Protocol
 
 from spirezero.action_mask import DEFAULT_ACTION_SPACE_CONFIG, ActionSpaceConfig
-from spirezero.fixtures import TransitionFixture, normalize_and_hash
+from spirezero.fixtures import TransitionFixture, filter_strict_obs_v1, normalize_and_hash
 
 
 JsonDict = dict[str, Any]
+
+
+def _remap_sim_env_action(obs_v1: JsonDict, action_index: int, cfg: ActionSpaceConfig) -> int:
+    if str(obs_v1.get("screen_type", "")).upper() != "EVENT":
+        return action_index
+    if not (cfg.event_offset <= action_index < (cfg.event_offset + cfg.max_event_options)):
+        return action_index
+
+    # In early Neow reward events, simulator indexing can be shifted by +1
+    # relative to recorded CommMod-style action indices.
+    if not isinstance(obs_v1.get("seed_count_neow"), int):
+        return action_index
+
+    screen_state = obs_v1.get("screen_state")
+    if not isinstance(screen_state, dict):
+        return action_index
+    options = screen_state.get("options")
+    if not isinstance(options, list) or len(options) <= 1:
+        return action_index
+
+    remapped = action_index + 1
+    max_idx = cfg.event_offset + cfg.max_event_options - 1
+    return remapped if remapped <= max_idx else action_index
 
 
 class Simulator(Protocol):
@@ -33,6 +56,17 @@ class FixtureVerificationReport:
     total: int
     passed: int
     failed: int
+    failures: list[FixtureFailure]
+
+
+@dataclass(frozen=True, slots=True)
+class FixtureVerificationCompatReport:
+    total: int
+    attempted: int
+    passed: int
+    failed: int
+    skipped_not_reset_aligned: int
+    skipped_missing_seed_info: int
     failures: list[FixtureFailure]
 
 
@@ -133,3 +167,127 @@ def load_simulator(factory_path: str) -> Simulator:
     factory = getattr(mod, attr)
     sim = factory()
     return sim
+
+
+def verify_fixtures_with_sim_env(
+    sim_env: Any,
+    fixtures: Iterable[TransitionFixture],
+    *,
+    cfg: ActionSpaceConfig = DEFAULT_ACTION_SPACE_CONFIG,
+    max_failures: int = 20,
+) -> FixtureVerificationCompatReport:
+    total = 0
+    attempted = 0
+    passed = 0
+    failures: list[FixtureFailure] = []
+    skipped_not_reset_aligned = 0
+    skipped_missing_seed_info = 0
+    seen_run_keys: set[tuple[int, str, int]] = set()
+
+    for i, fx in enumerate(fixtures):
+        total += 1
+
+        if fx.action_index < 0 or fx.action_index >= cfg.size:
+            failures.append(
+                FixtureFailure(
+                    index=i,
+                    category=fx.category,
+                    expected_next_hash=fx.next_obs_hash,
+                    actual_next_hash="invalid_action_index",
+                )
+            )
+            if len(failures) >= max_failures:
+                break
+            continue
+
+        if fx.legal_action_mask and fx.action_index < len(fx.legal_action_mask):
+            if int(fx.legal_action_mask[fx.action_index]) != 1:
+                failures.append(
+                    FixtureFailure(
+                        index=i,
+                        category=fx.category,
+                        expected_next_hash=fx.next_obs_hash,
+                        actual_next_hash="masked_illegal",
+                    )
+                )
+                if len(failures) >= max_failures:
+                    break
+                continue
+
+        obs_v1 = fx.obs_v1 if isinstance(fx.obs_v1, dict) else {}
+        seed = obs_v1.get("seed")
+        character_class = obs_v1.get("class")
+        ascension = obs_v1.get("ascension_level")
+
+        if not isinstance(seed, int) or not isinstance(character_class, str) or not isinstance(ascension, int):
+            skipped_missing_seed_info += 1
+            continue
+
+        run_key = (seed, character_class, ascension)
+        if run_key in seen_run_keys:
+            skipped_not_reset_aligned += 1
+            continue
+        seen_run_keys.add(run_key)
+
+        try:
+            reset_obs = sim_env.reset(seed=seed, character_class=character_class, ascension=ascension)
+        except Exception:
+            failures.append(
+                FixtureFailure(
+                    index=i,
+                    category=fx.category,
+                    expected_next_hash=fx.next_obs_hash,
+                    actual_next_hash="reset_failed",
+                )
+            )
+            if len(failures) >= max_failures:
+                break
+            continue
+
+        if filter_strict_obs_v1(reset_obs) != filter_strict_obs_v1(obs_v1):
+            skipped_not_reset_aligned += 1
+            continue
+
+        attempted += 1
+        applied_action_index = _remap_sim_env_action(reset_obs, fx.action_index, cfg)
+        try:
+            next_obs = sim_env.step(applied_action_index)
+        except Exception:
+            failures.append(
+                FixtureFailure(
+                    index=i,
+                    category=fx.category,
+                    expected_next_hash=fx.next_obs_hash,
+                    actual_next_hash="step_failed",
+                )
+            )
+            if len(failures) >= max_failures:
+                break
+            continue
+
+        actual_hash = normalize_and_hash(next_obs)
+        if actual_hash == fx.next_obs_hash:
+            passed += 1
+            continue
+
+        failures.append(
+            FixtureFailure(
+                index=i,
+                category=fx.category,
+                expected_next_hash=fx.next_obs_hash,
+                actual_next_hash=actual_hash,
+            )
+        )
+        if len(failures) >= max_failures:
+            break
+
+    failed = len(failures)
+    return FixtureVerificationCompatReport(
+        total=total,
+        attempted=attempted,
+        passed=passed,
+        failed=failed,
+        skipped_not_reset_aligned=skipped_not_reset_aligned,
+        skipped_missing_seed_info=skipped_missing_seed_info,
+        failures=failures,
+    )

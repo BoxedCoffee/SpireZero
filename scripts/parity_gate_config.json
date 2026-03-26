@@ -1,0 +1,7 @@
+{
+  "max_obs_mismatch": 0,
+  "max_error": 0,
+  "min_run_start": 1,
+  "min_step": 1,
+  "require_run_end": false
+}

@@ -64,6 +64,10 @@ PhaseWhatBlocks0Test infrastructure + minimal unit testsEverything [DONE]
 Execution Order Summary (legacy; superseded above)
 PhaseWhatBlocks0Test infrastructure + conftestEverything1Decompose fixtures.py → obs_filter.pyParity work, hashing correctness2Normality counter implementationCorrect Normality trace collection3lightspeed_core.cpp CARD_SELECTWatcher, any multi-select combat4Neow auto-resolve hardcodingAll non-Ironclad correctness5available_commands injection contractMasker called from outside controller6windows_job.py LPVOIDWindows stability7conquer_env.py renameOnboarding clarity8SHOP_ROOM/SHOP_SCREEN test coverageConfidence in shop masking9Semantic docstrings on filter/hashMaintenance safety10Episode boundary handlingRequired for any RL training loop11sys.argv entrypoint fixRobustness
 Phases 0–4 are the critical path. Nothing in the real training pipeline is trustworthy until those are green. Phases 5–11 are correctness and robustness improvements that should be done before the first serious training run begins.i need a condensed ,actionable version for a reasonably smart gpt 5.2 (low.med.high) reasoning avalible modle to have this in piecemiel units that are executable and testable4:24 AMArchitected modular task framework for AI agent executionArchitected modular task framework for AI agent executionSpireZero — Agent Work Queue
+
+NOTE (repo reality): the earlier “fixtures.py → obs_filter.py” split did not land.
+Filtering/hashing is implemented in `spirezero/fixtures.py` via `filter_strict_obs_v1` (debuggable filtered obs)
+and `filter_hash_obs_v1` (hashable normalized obs), with `normalize_and_hash` using the hash filter.
 Each unit is self-contained: one goal, one test, done. Execute in order. Do not skip ahead.
 
 UNIT 0 — Test scaffolding
