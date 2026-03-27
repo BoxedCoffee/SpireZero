@@ -6,6 +6,7 @@
 #include <array>
 #include <cctype>
 #include <cstdint>
+#include <execution>
 #include <iostream>
 #include <memory>
 #include <nlohmann/json.hpp>
@@ -1411,6 +1412,14 @@ public:
         }
 
         auto* scalar = static_cast<float*>(scalar_buf.ptr);
+        auto* cat = static_cast<std::int32_t*>(cat_buf.ptr);
+        write_state_into_raw(scalar, static_cast<std::size_t>(scalar_buf.size), cat, static_cast<std::size_t>(cat_buf.size));
+    }
+
+    void write_state_into_raw(float* scalar, std::size_t scalar_len, std::int32_t* cat, std::size_t cat_len) {
+        if (scalar_len < 3) {
+            throw std::invalid_argument("scalar_features too small");
+        }
 
         int cur_hp = gc_.curHp;
         int max_hp = gc_.maxHp;
@@ -1431,7 +1440,8 @@ public:
         scalar[1] = gold_norm;
         scalar[2] = block_norm;
 
-        (void)cat_buf;
+        (void)cat;
+        (void)cat_len;
     }
 
     void override_card_reward(const std::vector<std::string>& card_ids) {
@@ -2286,6 +2296,156 @@ private:
     }
 };
 
+
+class SimulatorGroup {
+public:
+    SimulatorGroup(
+        py::array_t<std::int64_t> seeds,
+        std::string char_class,
+        int ascension,
+        int card_seed_count,
+        int merchant_seed_count,
+        int shop_card_rng_offset,
+        int shop_card_rng_advance,
+        bool auto_resolve_neow
+    ) {
+        auto buf = seeds.request();
+        if (buf.ndim != 1) {
+            throw std::invalid_argument("seeds must be 1D");
+        }
+        if (buf.itemsize != static_cast<py::ssize_t>(sizeof(std::int64_t))) {
+            throw std::invalid_argument("seeds dtype mismatch");
+        }
+        const auto n = static_cast<std::size_t>(buf.size);
+        sims_.reserve(n);
+        const auto* ptr = static_cast<const std::int64_t*>(buf.ptr);
+        for (std::size_t i = 0; i < n; ++i) {
+            sims_.push_back(std::make_unique<Simulator>(
+                ptr[i],
+                char_class,
+                ascension,
+                card_seed_count,
+                merchant_seed_count,
+                shop_card_rng_offset,
+                shop_card_rng_advance,
+                auto_resolve_neow
+            ));
+        }
+    }
+
+    std::size_t size() const {
+        return sims_.size();
+    }
+
+    void step_batch(py::array_t<int> actions) {
+        auto act_buf = actions.request();
+        if (act_buf.ndim != 1) {
+            throw std::invalid_argument("actions must be 1D");
+        }
+        if (static_cast<std::size_t>(act_buf.size) != sims_.size()) {
+            throw std::invalid_argument("actions size mismatch");
+        }
+        const auto* act = static_cast<const int*>(act_buf.ptr);
+
+        py::gil_scoped_release release;
+        const bool use_parallel = std::getenv("STS_GROUP_PAR") ? std::string(std::getenv("STS_GROUP_PAR")) != "0" : true;
+        std::vector<std::size_t> idxs(sims_.size());
+        for (std::size_t i = 0; i < sims_.size(); ++i) {
+            idxs[i] = i;
+        }
+
+        if (use_parallel) {
+            std::for_each(std::execution::par, idxs.begin(), idxs.end(), [&](std::size_t i) {
+                try {
+                    sims_[i]->step(act[i]);
+                } catch (...) {
+                }
+            });
+        } else {
+            for (std::size_t i = 0; i < sims_.size(); ++i) {
+                try {
+                    sims_[i]->step(act[i]);
+                } catch (...) {
+                }
+            }
+        }
+    }
+
+    void step_batch_into(
+        py::array_t<int> actions,
+        py::array_t<float> scalar_features,
+        py::array_t<std::int32_t> categorical_features
+    ) {
+        auto act_buf = actions.request();
+        if (act_buf.ndim != 1) {
+            throw std::invalid_argument("actions must be 1D");
+        }
+        if (static_cast<std::size_t>(act_buf.size) != sims_.size()) {
+            throw std::invalid_argument("actions size mismatch");
+        }
+        const auto* act = static_cast<const int*>(act_buf.ptr);
+
+        auto scalar_buf = scalar_features.request();
+        if (scalar_buf.ndim != 2) {
+            throw std::invalid_argument("scalar_features must be 2D");
+        }
+        if (static_cast<std::size_t>(scalar_buf.shape[0]) != sims_.size()) {
+            throw std::invalid_argument("scalar_features batch mismatch");
+        }
+        if (scalar_buf.shape[1] < 3) {
+            throw std::invalid_argument("scalar_features second dim too small");
+        }
+        if (scalar_buf.itemsize != static_cast<py::ssize_t>(sizeof(float))) {
+            throw std::invalid_argument("scalar_features dtype mismatch");
+        }
+        auto* scalar_ptr = static_cast<float*>(scalar_buf.ptr);
+        const std::size_t scalar_stride = static_cast<std::size_t>(scalar_buf.strides[0]) / sizeof(float);
+
+        auto cat_buf = categorical_features.request();
+        if (cat_buf.ndim != 2) {
+            throw std::invalid_argument("categorical_features must be 2D");
+        }
+        if (static_cast<std::size_t>(cat_buf.shape[0]) != sims_.size()) {
+            throw std::invalid_argument("categorical_features batch mismatch");
+        }
+        if (cat_buf.itemsize != static_cast<py::ssize_t>(sizeof(std::int32_t))) {
+            throw std::invalid_argument("categorical_features dtype mismatch");
+        }
+        auto* cat_ptr = static_cast<std::int32_t*>(cat_buf.ptr);
+        const std::size_t cat_stride = static_cast<std::size_t>(cat_buf.strides[0]) / sizeof(std::int32_t);
+        const std::size_t cat_len = static_cast<std::size_t>(cat_buf.shape[1]);
+
+        py::gil_scoped_release release;
+        const bool use_parallel = std::getenv("STS_GROUP_PAR") ? std::string(std::getenv("STS_GROUP_PAR")) != "0" : true;
+
+        std::vector<std::size_t> idxs(sims_.size());
+        for (std::size_t i = 0; i < sims_.size(); ++i) {
+            idxs[i] = i;
+        }
+
+        auto worker = [&](std::size_t i) {
+            try {
+                sims_[i]->step(act[i]);
+            } catch (...) {
+            }
+            float* row_scalar = scalar_ptr + i * scalar_stride;
+            std::int32_t* row_cat = cat_ptr + i * cat_stride;
+            sims_[i]->write_state_into_raw(row_scalar, 3, row_cat, cat_len);
+        };
+
+        if (use_parallel) {
+            std::for_each(std::execution::par, idxs.begin(), idxs.end(), worker);
+        } else {
+            for (std::size_t i = 0; i < sims_.size(); ++i) {
+                worker(i);
+            }
+        }
+    }
+
+private:
+    std::vector<std::unique_ptr<Simulator>> sims_;
+};
+
 PYBIND11_MODULE(lightspeed_core, m) {
     py::class_<Simulator>(m, "Simulator")
         .def(
@@ -2311,4 +2471,26 @@ PYBIND11_MODULE(lightspeed_core, m) {
         .def("set_card_blizz_randomizer", &Simulator::set_card_blizz_randomizer, py::arg("value"))
         .def("serialize_combat_state", &Simulator::serialize_combat_state)
         .def("load_combat_state", &Simulator::load_combat_state, py::arg("snapshot_json"));
+
+    py::class_<SimulatorGroup>(m, "SimulatorGroup")
+        .def(
+            py::init<py::array_t<std::int64_t>, std::string, int, int, int, int, int, bool>(),
+            py::arg("seeds"),
+            py::arg("char_class"),
+            py::arg("ascension"),
+            py::arg("card_seed_count") = 0,
+            py::arg("merchant_seed_count") = 0,
+            py::arg("shop_card_rng_offset") = 0,
+            py::arg("shop_card_rng_advance") = 0,
+            py::arg("auto_resolve_neow") = true
+        )
+        .def("size", &SimulatorGroup::size)
+        .def("step_batch", &SimulatorGroup::step_batch, py::arg("actions"))
+        .def(
+            "step_batch_into",
+            &SimulatorGroup::step_batch_into,
+            py::arg("actions"),
+            py::arg("scalar_features"),
+            py::arg("categorical_features")
+        );
 }

@@ -16,8 +16,9 @@ sys.path.insert(0, str(repo_root))
 
 def _parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser()
-    p.add_argument("--impl", choices=["env", "core"], default="env")
+    p.add_argument("--impl", choices=["env", "core", "group"], default="env")
     p.add_argument("--mode", choices=["full", "tensor", "step-only", "compare"], default="full")
+    p.add_argument("--num-envs", type=int, default=1)
     p.add_argument("--steps", type=int, default=10_000)
     p.add_argument("--seed", type=int, default=8200308523772694147)
     p.add_argument("--character-class", type=str, default="IRONCLAD")
@@ -25,6 +26,7 @@ def _parse_args() -> argparse.Namespace:
     p.add_argument("--policy", choices=["heuristic", "random"], default="heuristic")
     p.add_argument("--rng-seed", type=int, default=0)
     p.add_argument("--warmup-steps", type=int, default=200)
+    p.add_argument("--group-par", choices=["0", "1"], default="1")
     return p.parse_args()
 
 
@@ -177,6 +179,28 @@ def _make_backend(name: str, *, seed: int, character_class: str, ascension: int)
     return CoreBackend()
 
 
+def _run_group_tensor(*, steps: int, num_envs: int, seed: int, character_class: str, ascension: int) -> float:
+    import numpy as np
+
+    import lightspeed_core  # type: ignore
+
+    from spirezero.action_mask import DEFAULT_ACTION_SPACE_CONFIG
+
+    auto_resolve = os.environ.get("STS_AUTO_RESOLVE_NEOW", "1").strip().lower() not in {"0", "false", "no"}
+
+    seeds = np.full((num_envs,), int(seed), dtype=np.int64)
+    group = lightspeed_core.SimulatorGroup(seeds, str(character_class), int(ascension), auto_resolve_neow=auto_resolve)
+    actions = np.full((num_envs,), int(DEFAULT_ACTION_SPACE_CONFIG.end_turn_index), dtype=np.int32)
+    scalar = np.empty((num_envs, 3), dtype=np.float32)
+    cat = np.empty((num_envs, 0), dtype=np.int32)
+
+    group.step_batch_into(actions, scalar, cat)
+    start = time.perf_counter()
+    for _ in range(steps):
+        group.step_batch_into(actions, scalar, cat)
+    return time.perf_counter() - start
+
+
 def _make_action_plan(
     backend: _Backend,
     *,
@@ -259,9 +283,29 @@ def _run_tensor_replay(
 def main() -> int:
     args = _parse_args()
 
+    os.environ["STS_GROUP_PAR"] = str(args.group_par)
+
     from spirezero.action_mask import DEFAULT_ACTION_SPACE_CONFIG as cfg
 
     rng = random.Random(int(args.rng_seed))
+
+    if args.impl == "group":
+        n = int(args.num_envs)
+        if n <= 0:
+            raise RuntimeError("--num-envs must be positive")
+        total_target = int(args.steps)
+        elapsed = _run_group_tensor(
+            steps=total_target,
+            num_envs=n,
+            seed=int(args.seed),
+            character_class=str(args.character_class),
+            ascension=int(args.ascension),
+        )
+        agg_sps = (total_target * n) / elapsed if elapsed > 0 else 0.0
+        print(
+            f"impl=group mode=tensor num_envs={n} steps={total_target} elapsed_s={elapsed:.6f} agg_sps={agg_sps:.2f}"
+        )
+        return 0
 
     total_target = int(args.steps)
     warmup = max(0, int(args.warmup_steps))
