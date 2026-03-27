@@ -162,6 +162,13 @@ class LightspeedSimEnv(SimEnv):
     _last_ascension: int | None = None
     _tensor_scalar: Any | None = None
     _tensor_categorical: Any | None = None
+    _tensor_global_feats: Any | None = None
+    _tensor_hand_ids: Any | None = None
+    _tensor_hand_feats: Any | None = None
+    _tensor_hand_mask: Any | None = None
+    _tensor_monster_ids: Any | None = None
+    _tensor_monster_feats: Any | None = None
+    _tensor_monster_mask: Any | None = None
 
     def reset(self, *, seed: int, character_class: str, ascension: int) -> JsonDict:
         try:
@@ -217,6 +224,74 @@ class LightspeedSimEnv(SimEnv):
         self._sim.step(int(action_index))
         self._sim.write_state_into(self._tensor_scalar, self._tensor_categorical)
         return self._tensor_scalar, self._tensor_categorical
+
+    def reset_tensor_v1(self, *, seed: int, character_class: str, ascension: int):
+        import numpy as np
+
+        self.reset(seed=seed, character_class=character_class, ascension=ascension)
+
+        self._tensor_global_feats = np.zeros((16,), dtype=np.float32)
+        self._tensor_hand_ids = np.zeros((20,), dtype=np.int32)
+        self._tensor_hand_feats = np.zeros((20, 8), dtype=np.float32)
+        self._tensor_hand_mask = np.zeros((20,), dtype=np.bool_)
+        self._tensor_monster_ids = np.zeros((6,), dtype=np.int32)
+        self._tensor_monster_feats = np.zeros((6, 12), dtype=np.float32)
+        self._tensor_monster_mask = np.zeros((6,), dtype=np.bool_)
+
+        if self._sim is not None:
+            self._sim.write_state_v1_into(
+                self._tensor_global_feats,
+                self._tensor_hand_ids,
+                self._tensor_hand_feats,
+                self._tensor_hand_mask,
+                self._tensor_monster_ids,
+                self._tensor_monster_feats,
+                self._tensor_monster_mask,
+            )
+
+        return {
+            "global_feats": self._tensor_global_feats,
+            "hand_ids": self._tensor_hand_ids,
+            "hand_feats": self._tensor_hand_feats,
+            "hand_mask": self._tensor_hand_mask,
+            "monster_ids": self._tensor_monster_ids,
+            "monster_feats": self._tensor_monster_feats,
+            "monster_mask": self._tensor_monster_mask,
+        }
+
+    def step_tensor_v1(self, action_index: int):
+        if self._sim is None:
+            raise RuntimeError("Simulator not initialized; call reset_tensor_v1() first")
+        if (
+            self._tensor_global_feats is None
+            or self._tensor_hand_ids is None
+            or self._tensor_hand_feats is None
+            or self._tensor_hand_mask is None
+            or self._tensor_monster_ids is None
+            or self._tensor_monster_feats is None
+            or self._tensor_monster_mask is None
+        ):
+            raise RuntimeError("Tensor buffers not initialized; call reset_tensor_v1() first")
+
+        self._sim.step(int(action_index))
+        self._sim.write_state_v1_into(
+            self._tensor_global_feats,
+            self._tensor_hand_ids,
+            self._tensor_hand_feats,
+            self._tensor_hand_mask,
+            self._tensor_monster_ids,
+            self._tensor_monster_feats,
+            self._tensor_monster_mask,
+        )
+        return {
+            "global_feats": self._tensor_global_feats,
+            "hand_ids": self._tensor_hand_ids,
+            "hand_feats": self._tensor_hand_feats,
+            "hand_mask": self._tensor_hand_mask,
+            "monster_ids": self._tensor_monster_ids,
+            "monster_feats": self._tensor_monster_feats,
+            "monster_mask": self._tensor_monster_mask,
+        }
 
     def serialize_combat_state(self) -> str:
         if self._sim is None:
