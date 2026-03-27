@@ -326,6 +326,12 @@ def filter_strict_obs_v1(obs_v1: JsonDict) -> JsonDict:
                     if isinstance(amount, int):
                         pd["amount"] = amount
                     out_powers.append(pd)
+                out_powers.sort(
+                    key=lambda p: (
+                        str(p.get("id", "")),
+                        p.get("amount") if isinstance(p.get("amount"), int) else 0,
+                    )
+                )
                 player_out["powers"] = out_powers
             combat_out["player"] = player_out
 

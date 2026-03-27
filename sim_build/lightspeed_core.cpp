@@ -79,10 +79,7 @@ constexpr int kGridSelectOffset = kCombatRewardOffset + (kMaxCombatRewards + 1);
 constexpr int kMaxGridCards = 30;
 constexpr int kGridConfirmIndex = kGridSelectOffset + kMaxGridCards;
 
-// Trajectory compatibility: some recordings use CHOOSE indices beyond 30
-// (e.g., WARCRY selection at action_index=320). Keep this large enough to
-// cover those indices.
-constexpr int kMaxGenericChoices = 60;
+constexpr int kMaxGenericChoices = 30;
 constexpr int kGenericChooseOffset = 316;
 constexpr int kGenericProceedIndex = 346;
 constexpr int kGenericCancelIndex = 347;
@@ -503,17 +500,21 @@ public:
         };
 
         if (campfire_proceed_pending_ && gc_.screenState == sts::ScreenState::REST_ROOM) {
-            const bool legacy_rest_proceed = (action_index == kMapOffset);
-            if (action_index == kGenericProceedIndex || action_index == kGenericCancelIndex || legacy_rest_proceed) {
+            const bool legacy_rest_map_choose = (kMapOffset <= action_index && action_index < (kMapOffset + kMaxMapNodes));
+            if (action_index == kGenericProceedIndex || action_index == kGenericCancelIndex || legacy_rest_map_choose) {
                 campfire_proceed_pending_ = false;
                 gc_.screenState = sts::ScreenState::MAP_SCREEN;
                 sync_battle_state();
-                if (legacy_rest_proceed) {
+                if (legacy_rest_map_choose) {
                     const auto next_nodes = get_next_map_nodes();
                     if (next_nodes.empty()) {
                         invalid(action_index);
                     }
-                    const sts::search::GameAction a(next_nodes[0]);
+                    const int choose_idx = action_index - kMapOffset;
+                    if (choose_idx < 0 || choose_idx >= static_cast<int>(next_nodes.size())) {
+                        invalid(action_index);
+                    }
+                    const sts::search::GameAction a(next_nodes[choose_idx]);
                     if (!a.isValidAction(gc_)) {
                         invalid(action_index);
                     }
@@ -553,28 +554,51 @@ public:
         }
 
         if (gc_.screenState == sts::ScreenState::BATTLE && bc_ && bc_->inputState == sts::InputState::CARD_SELECT) {
-            // Phase 11.2 Fix 2: implicit close.
-            // If a PLAY action arrives while a WARCRY HAND_SELECT is open, the trajectory
-            // implicitly closed the menu. Resolve the buffered selection first.
-            if (bc_->cardSelectInfo.cardSelectTask == sts::CardSelectTask::WARCRY &&
-                battle_card_confirm_up_ &&
-                battle_card_selected_idx_ >= 0 &&
-                action_index >= kPlayCardOffset && action_index < kEndTurnIndex) {
-                if (std::getenv("STS_BRIDGE_DEBUG")) {
-                    std::cout << "[bridge] WARCRY implicit-close before PLAY: selected="
-                              << battle_card_selected_idx_ << std::endl;
+            auto resolve_warcry_selection = [&](int selected_ui_idx, bool run_actions) -> void {
+                if (!battle_card_confirm_up_ || selected_ui_idx < 0) {
+                    invalid(action_index);
                 }
-                int engine_idx = battle_card_selected_idx_;
+
+                int warcry_raw_idx = -1;
+                for (int i = 0; i < bc_->cards.cardsInHand; ++i) {
+                    if (sts::getCardStringId(bc_->cards.hand[i].getId()) == "Warcry") {
+                        warcry_raw_idx = i;
+                        break;
+                    }
+                }
+
+                int engine_idx = selected_ui_idx;
+                if (warcry_raw_idx >= 0 && selected_ui_idx >= warcry_raw_idx) {
+                    engine_idx = selected_ui_idx + 1;
+                }
                 if (engine_idx >= bc_->cards.cardsInHand) {
                     engine_idx = bc_->cards.cardsInHand - 1;
                 }
+                if (engine_idx < 0 || engine_idx >= bc_->cards.cardsInHand) {
+                    invalid(action_index);
+                }
+
                 bc_->chooseWarcryCard(engine_idx);
                 bc_->inputState = sts::InputState::EXECUTING_ACTIONS;
                 battle_card_selected_idx_ = -1;
                 battle_card_confirm_up_ = false;
-                bc_->executeActions();
+                if (run_actions) {
+                    bc_->executeActions();
+                }
                 sync_battle_state();
-                // Re-dispatch the swallowed PLAY action under the new state.
+            };
+
+            auto resolve_warcry_pending = [&](bool run_actions) -> void {
+                resolve_warcry_selection(battle_card_selected_idx_, run_actions);
+            };
+
+            if (bc_->cardSelectInfo.cardSelectTask == sts::CardSelectTask::WARCRY &&
+                battle_card_confirm_up_ &&
+                battle_card_selected_idx_ >= 0 &&
+                !(kGenericChooseOffset <= action_index && action_index < (kGenericChooseOffset + kMaxGenericChoices)) &&
+                action_index != kGenericProceedIndex &&
+                action_index != kGenericCancelIndex) {
+                resolve_warcry_pending(true);
                 return step(action_index);
             }
 
@@ -630,14 +654,7 @@ public:
                         return;
                     }
 
-                    // Trajectory compatibility: some recordings resolve WARCRY by clicking
-                    // a second card index instead of sending PROCEED.
-                    bc_->chooseWarcryCard(chosen_idx);
-                    bc_->inputState = sts::InputState::EXECUTING_ACTIONS;
-                    battle_card_selected_idx_ = -1;
-                    battle_card_confirm_up_ = false;
-                    bc_->executeActions();
-                    sync_battle_state();
+                    resolve_warcry_selection(chosen_idx, false);
                     return;
                 }
                 if (action_index == kEndTurnIndex) {
@@ -647,40 +664,9 @@ public:
                     sync_battle_state();
                     return;
                 }
-
+                
                 if (action_index == kGenericProceedIndex) {
-                    if (!battle_card_confirm_up_ || battle_card_selected_idx_ < 0 || battle_card_selected_idx_ >= bc_->cards.cardsInHand) {
-                        invalid(action_index);
-                    }
-
-                    // Limbo index shift parity: Java removes Warcry from the hand into limbo
-                    // before opening HAND_SELECT. If the engine still has Warcry in hand,
-                    // the UI indices are shifted by -1 for cards to the right of Warcry.
-                    int warcry_raw_idx = -1;
-                    for (int i = 0; i < bc_->cards.cardsInHand; ++i) {
-                        if (sts::getCardStringId(bc_->cards.hand[i].getId()) == "Warcry") {
-                            warcry_raw_idx = i;
-                            break;
-                        }
-                    }
-
-                    int engine_idx = battle_card_selected_idx_;
-                    if (warcry_raw_idx >= 0 && battle_card_selected_idx_ >= warcry_raw_idx) {
-                        engine_idx = battle_card_selected_idx_ + 1;
-                    }
-                    if (engine_idx >= bc_->cards.cardsInHand) {
-                        engine_idx = bc_->cards.cardsInHand - 1;
-                    }
-                    if (engine_idx < 0 || engine_idx >= bc_->cards.cardsInHand) {
-                        invalid(action_index);
-                    }
-
-                    bc_->chooseWarcryCard(engine_idx);
-                    bc_->inputState = sts::InputState::EXECUTING_ACTIONS;
-                    battle_card_selected_idx_ = -1;
-                    battle_card_confirm_up_ = false;
-                    bc_->executeActions();
-                    sync_battle_state();
+                    resolve_warcry_pending(false);
                     return;
                 }
                 if (action_index == kGenericCancelIndex) {
@@ -797,7 +783,8 @@ public:
             // treat these as no-op waits rather than invalid actions.
             if (bc_->inputState == sts::InputState::EXECUTING_ACTIONS &&
                 (action_index == kEndTurnIndex ||
-                 (kMapOffset <= action_index && action_index < (kMapOffset + kMaxMapNodes)))) {
+                 (kMapOffset <= action_index && action_index < (kMapOffset + kMaxMapNodes)) ||
+                 (kGenericChooseOffset <= action_index && action_index < (kGenericChooseOffset + kMaxGenericChoices)))) {
                 // Advance minimally: execute at most one queued item per trajectory step.
                 // This keeps us in lockstep with recordings that include explicit wait/click
                 // steps during start-of-combat resolution.
@@ -1762,8 +1749,18 @@ private:
         }
         combat["discard_pile"] = discard;
 
+        const bool warcry_in_flight = (
+            bc.cardSelectInfo.cardSelectTask == sts::CardSelectTask::WARCRY &&
+            bc.inputState == sts::InputState::EXECUTING_ACTIONS &&
+            !bc.curCardQueueItem.isEndTurn &&
+            sts::getCardStringId(bc.curCardQueueItem.card.getId()) == "Warcry"
+        );
+
         py::list exhaust;
         for (const auto& c : bc.cards.exhaustPile) {
+            if (warcry_in_flight && sts::getCardStringId(c.getId()) == "Warcry") {
+                continue;
+            }
             exhaust.append(card_to_dict(c, nullptr));
         }
         combat["exhaust_pile"] = exhaust;
@@ -1786,6 +1783,21 @@ private:
                     continue;
                 }
                 hand.append(card_to_dict(bc.cards.hand[i], &bc));
+            }
+            return hand;
+        }
+
+        if (bc.cardSelectInfo.cardSelectTask == sts::CardSelectTask::WARCRY && bc.inputState == sts::InputState::EXECUTING_ACTIONS) {
+            std::vector<const sts::CardInstance*> cards;
+            cards.reserve(static_cast<std::size_t>(bc.cards.cardsInHand));
+            for (int i = 0; i < bc.cards.cardsInHand; ++i) {
+                cards.push_back(&bc.cards.hand[i]);
+            }
+            std::sort(cards.begin(), cards.end(), [](const sts::CardInstance* a, const sts::CardInstance* b) {
+                return a->uniqueId < b->uniqueId;
+            });
+            for (const auto* c : cards) {
+                hand.append(card_to_dict(*c, &bc));
             }
             return hand;
         }

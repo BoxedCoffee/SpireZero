@@ -245,10 +245,12 @@ def _is_warcry_hand_order_quirk(expected_next_obs: Any, actual_next_obs: Any) ->
     # Only apply during the WARCRY hand-select / PutOnDeckAction UI phase.
     # Some trajectories omit screen_type on the expected side when the UI closes.
     exp_is_warcry_ui = (
-        expected_next_obs.get("screen_type") == "HAND_SELECT" and expected_next_obs.get("current_action") == "PutOnDeckAction"
+        expected_next_obs.get("current_action") == "PutOnDeckAction"
+        and expected_next_obs.get("screen_type") in {"HAND_SELECT", "NONE", None, "<missing>"}
     )
     act_is_warcry_ui = (
-        actual_next_obs.get("screen_type") == "HAND_SELECT" and actual_next_obs.get("current_action") == "PutOnDeckAction"
+        actual_next_obs.get("current_action") == "PutOnDeckAction"
+        and actual_next_obs.get("screen_type") in {"HAND_SELECT", "NONE", None, "<missing>"}
     )
     if not (exp_is_warcry_ui or act_is_warcry_ui):
         return False
@@ -298,6 +300,23 @@ def _is_stranded_put_on_deck_menu(expected_next_obs: Any, actual_next_obs: Any) 
     if "confirm" in exp_cmds_set:
         return False
     return True
+
+
+def _is_post_game_over_stale_combat_frame(
+    obs: Any, action_index: int, expected_next_obs: Any, actual_next_obs: Any
+) -> bool:
+    cfg = DEFAULT_ACTION_SPACE_CONFIG
+    if action_index != cfg.generic_proceed_index:
+        return False
+    if not (isinstance(obs, dict) and isinstance(expected_next_obs, dict) and isinstance(actual_next_obs, dict)):
+        return False
+    if obs.get("screen_type") != "GAME_OVER":
+        return False
+    if not isinstance(expected_next_obs.get("combat_state"), dict):
+        return False
+    if actual_next_obs.get("screen_type") != "EVENT":
+        return False
+    return isinstance(actual_next_obs.get("seed_count_neow"), int)
 
 
 def _is_neow_talk_intro(step_idx: int, action_index: int, step: JsonDict, expected_next_obs: Any, obs: Any) -> bool:
@@ -737,6 +756,14 @@ def main() -> int:
                 # The trajectory can include a transient EXECUTING_ACTIONS frame while the
                 # simulator has already advanced to the first interactive state.
                 if _is_combat_start_stutter(expected_next_obs, next_obs):
+                    step_idx += 1
+                    obs = next_obs
+                    expected_state = expected_next_obs if isinstance(expected_next_obs, dict) else expected_state
+                    continue
+
+                # Verifier-only exception: some trajectories include a stale combat snapshot
+                # immediately after proceeding from GAME_OVER.
+                if _is_post_game_over_stale_combat_frame(obs, action_index, expected_next_obs, next_obs):
                     step_idx += 1
                     obs = next_obs
                     expected_state = expected_next_obs if isinstance(expected_next_obs, dict) else expected_state
