@@ -6,6 +6,7 @@ from typing import Any
 
 import numpy as np
 
+from spirezero.action_mask import get_legal_action_mask
 from spirezero.mcts import ACTION_SPACE_SIZE, NeuralMCTS
 from spirezero.trajectory import Transition, copy_state_v1
 
@@ -79,7 +80,7 @@ def _step_until_combat(env: Any, max_steps: int = 400) -> None:
         obs = _obs_v1(env)
         if isinstance(obs.get("combat_state"), dict):
             return
-        mask = env._action_mask(obs)
+        mask = get_legal_action_mask(obs)
         legal = mask.nonzero()[0]
         if legal.size == 0:
             raise RuntimeError(f"no legal actions in screen_type={obs.get('screen_type')}")
@@ -90,8 +91,6 @@ def _step_until_combat(env: Any, max_steps: int = 400) -> None:
 def play_episode(env: Any, mcts_config: MCTSConfig, network: Any | None) -> list[Transition]:
     rng = random.Random(int(mcts_config.seed))
     env.reset_tensor_v1(seed=int(mcts_config.seed), character_class="ironclad", ascension=0)
-
-    env._action_mask = getattr(env, "_action_mask", None) or (lambda obs: __import__("spirezero.action_mask", fromlist=["get_legal_action_mask"]).get_legal_action_mask(obs))
     _step_until_combat(env)
 
     episode: list[Transition] = []
@@ -125,6 +124,7 @@ def play_episode(env: Any, mcts_config: MCTSConfig, network: Any | None) -> list
         }
         episode.append(Transition(state_v1=copy_state_v1(state), pi=pi.astype(np.float32), reward=0.0))
 
+        env._sim.load_state_from_bytes(root_bytes)
         env.step_tensor_v1(int(action))
         step_count += 1
 

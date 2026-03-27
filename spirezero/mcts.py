@@ -31,6 +31,10 @@ class Node:
     def is_expanded(self) -> bool:
         return bool(self.children)
 
+    @property
+    def is_terminal(self) -> bool:
+        return len(self.state_bytes) == 0
+
     def select_child(self, *, c_puct: float, rng: random.Random) -> tuple[int, "Node"]:
         if not self.children:
             raise RuntimeError("cannot select child from unexpanded node")
@@ -143,17 +147,23 @@ class NeuralMCTS:
         node = root
         path: list[Node] = [node]
 
-        while node.is_expanded:
+        while node.is_expanded and not node.is_terminal:
             _, node = node.select_child(c_puct=self._c_puct, rng=self._rng)
             path.append(node)
 
-        value = self._expand_and_evaluate(node)
+        if node.is_terminal:
+            value = 0.0
+        else:
+            value = self._expand_and_evaluate(node)
 
         for n in path:
             n.visit_count += 1
             n.value_sum += value
 
     def _expand_and_evaluate(self, node: Node) -> float:
+        if node.is_terminal:
+            return 0.0
+
         self._sim.load_state_from_bytes(node.state_bytes)
         obs = self._sim.get_state_dict()
 
@@ -172,7 +182,11 @@ class NeuralMCTS:
                 continue
             self._sim.load_state_from_bytes(node.state_bytes)
             self._sim.step(a)
-            child_bytes = self._sim.save_state_to_bytes()
+            child_bytes: bytes
+            try:
+                child_bytes = self._sim.save_state_to_bytes()
+            except Exception:
+                child_bytes = b""
             node.children[a] = Node(state_bytes=child_bytes, prior_probability=p)
 
         if not node.children:
@@ -181,7 +195,11 @@ class NeuralMCTS:
                 a = int(action)
                 self._sim.load_state_from_bytes(node.state_bytes)
                 self._sim.step(a)
-                child_bytes = self._sim.save_state_to_bytes()
+                child_bytes: bytes
+                try:
+                    child_bytes = self._sim.save_state_to_bytes()
+                except Exception:
+                    child_bytes = b""
                 node.children[a] = Node(state_bytes=child_bytes, prior_probability=1.0 / float(len(legal)))
 
         return float(value)

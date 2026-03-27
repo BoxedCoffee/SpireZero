@@ -1525,6 +1525,7 @@ public:
         bc_ = std::make_unique<sts::BattleContext>();
         sts::load_combat_state_json(gc_, *bc_, snapshot_json);
         gc_.info.encounter = bc_->encounter;
+        gc_.regainControlAction = [](sts::GameContext& gc) { gc.afterBattle(); };
 
         card_reward_open_ = false;
         card_reward_group_idx_ = -1;
