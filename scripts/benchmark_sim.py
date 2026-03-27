@@ -17,7 +17,7 @@ sys.path.insert(0, str(repo_root))
 def _parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser()
     p.add_argument("--impl", choices=["env", "core"], default="env")
-    p.add_argument("--mode", choices=["full", "step-only", "compare"], default="full")
+    p.add_argument("--mode", choices=["full", "tensor", "step-only", "compare"], default="full")
     p.add_argument("--steps", type=int, default=10_000)
     p.add_argument("--seed", type=int, default=8200308523772694147)
     p.add_argument("--character-class", type=str, default="IRONCLAD")
@@ -110,6 +110,9 @@ class _Backend:
     def step_only(self, action_index: int) -> None:
         raise NotImplementedError
 
+    def write_tensor_into(self, scalar_features: Any, categorical_features: Any) -> None:
+        raise NotImplementedError
+
 
 def _make_backend(name: str, *, seed: int, character_class: str, ascension: int) -> _Backend:
     if name == "env":
@@ -130,6 +133,12 @@ def _make_backend(name: str, *, seed: int, character_class: str, ascension: int)
                 if core is None:
                     raise RuntimeError("env backend not initialized")
                 core.step(int(action_index))
+
+            def write_tensor_into(self, scalar_features: Any, categorical_features: Any) -> None:
+                core = getattr(self._sim, "_sim", None)
+                if core is None:
+                    raise RuntimeError("env backend not initialized")
+                core.write_state_into(scalar_features, categorical_features)
 
         return EnvBackend()
 
@@ -161,6 +170,9 @@ def _make_backend(name: str, *, seed: int, character_class: str, ascension: int)
 
         def step_only(self, action_index: int) -> None:
             self._sim.step(int(action_index))
+
+        def write_tensor_into(self, scalar_features: Any, categorical_features: Any) -> None:
+            self._sim.write_state_into(scalar_features, categorical_features)
 
     return CoreBackend()
 
@@ -223,6 +235,27 @@ def _run_step_only_replay(backend: _Backend, *, actions: list[int], warmup_steps
     return time.perf_counter() - start
 
 
+def _run_tensor_replay(
+    backend: _Backend,
+    *,
+    actions: list[int],
+    warmup_steps: int,
+    scalar_features: Any,
+    categorical_features: Any,
+) -> float:
+    _ = backend.reset_full()
+    backend.write_tensor_into(scalar_features, categorical_features)
+    for a in actions[:warmup_steps]:
+        backend.step_only(int(a))
+        backend.write_tensor_into(scalar_features, categorical_features)
+
+    start = time.perf_counter()
+    for a in actions[warmup_steps:]:
+        backend.step_only(int(a))
+        backend.write_tensor_into(scalar_features, categorical_features)
+    return time.perf_counter() - start
+
+
 def main() -> int:
     args = _parse_args()
 
@@ -272,6 +305,46 @@ def main() -> int:
         print("top_screens=" + ",".join(f"{k}:{v}" for k, v in top))
         return 0
 
+    if args.mode == "tensor":
+        import numpy as np
+
+        plan_backend = _make_backend(
+            args.impl,
+            seed=int(args.seed),
+            character_class=str(args.character_class),
+            ascension=int(args.ascension),
+        )
+        actions = _make_action_plan(
+            plan_backend,
+            cfg=cfg,
+            rng=rng,
+            policy=str(args.policy),
+            warmup_steps=warmup,
+            steps=total_target,
+        )
+
+        backend = _make_backend(
+            args.impl,
+            seed=int(args.seed),
+            character_class=str(args.character_class),
+            ascension=int(args.ascension),
+        )
+        scalar_features = np.empty((3,), dtype=np.float32)
+        categorical_features = np.empty((0,), dtype=np.int32)
+        elapsed = _run_tensor_replay(
+            backend,
+            actions=actions,
+            warmup_steps=warmup,
+            scalar_features=scalar_features,
+            categorical_features=categorical_features,
+        )
+        sps = total_target / elapsed if elapsed > 0 else 0.0
+        print(
+            f"impl={args.impl} mode={args.mode} policy={args.policy} steps={total_target} "
+            f"elapsed_s={elapsed:.6f} sps={sps:.2f}"
+        )
+        return 0
+
     if args.mode in {"step-only", "compare"}:
         plan_backend = _make_backend(
             args.impl,
@@ -303,7 +376,15 @@ def main() -> int:
             )
             return 0
 
+        import numpy as np
+
         full_backend = _make_backend(
+            args.impl,
+            seed=int(args.seed),
+            character_class=str(args.character_class),
+            ascension=int(args.ascension),
+        )
+        tensor_backend = _make_backend(
             args.impl,
             seed=int(args.seed),
             character_class=str(args.character_class),
@@ -317,17 +398,29 @@ def main() -> int:
         )
 
         full_elapsed = _run_full_replay(full_backend, actions=actions, warmup_steps=warmup)
+        scalar_features = np.empty((3,), dtype=np.float32)
+        categorical_features = np.empty((0,), dtype=np.int32)
+        tensor_elapsed = _run_tensor_replay(
+            tensor_backend,
+            actions=actions,
+            warmup_steps=warmup,
+            scalar_features=scalar_features,
+            categorical_features=categorical_features,
+        )
         step_elapsed = _run_step_only_replay(step_backend, actions=actions, warmup_steps=warmup)
 
         full_sps = total_target / full_elapsed if full_elapsed > 0 else 0.0
+        tensor_sps = total_target / tensor_elapsed if tensor_elapsed > 0 else 0.0
         step_sps = total_target / step_elapsed if step_elapsed > 0 else 0.0
-        overhead_pct = ((full_elapsed - step_elapsed) / full_elapsed * 100.0) if full_elapsed > 0 else 0.0
+        dict_overhead_pct = ((full_elapsed - step_elapsed) / full_elapsed * 100.0) if full_elapsed > 0 else 0.0
+        tensor_overhead_pct = ((tensor_elapsed - step_elapsed) / tensor_elapsed * 100.0) if tensor_elapsed > 0 else 0.0
 
         print(
             f"impl={args.impl} mode=compare policy={args.policy} steps={total_target} "
             f"full_elapsed_s={full_elapsed:.6f} full_sps={full_sps:.2f} "
+            f"tensor_elapsed_s={tensor_elapsed:.6f} tensor_sps={tensor_sps:.2f} "
             f"step_only_elapsed_s={step_elapsed:.6f} step_only_sps={step_sps:.2f} "
-            f"overhead_pct={overhead_pct:.2f}"
+            f"dict_overhead_pct={dict_overhead_pct:.2f} tensor_overhead_pct={tensor_overhead_pct:.2f}"
         )
         return 0
 

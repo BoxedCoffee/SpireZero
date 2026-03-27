@@ -160,6 +160,8 @@ class LightspeedSimEnv(SimEnv):
     _last_seed: int | None = None
     _last_class: str | None = None
     _last_ascension: int | None = None
+    _tensor_scalar: Any | None = None
+    _tensor_categorical: Any | None = None
 
     def reset(self, *, seed: int, character_class: str, ascension: int) -> JsonDict:
         try:
@@ -196,6 +198,25 @@ class LightspeedSimEnv(SimEnv):
             return self._to_obs_v1(raw)
         except Exception as e:
             raise RuntimeError(f"lightspeed_core step failed: {e}") from e
+
+    def reset_tensor(self, *, seed: int, character_class: str, ascension: int):
+        import numpy as np
+
+        obs = self.reset(seed=seed, character_class=character_class, ascension=ascension)
+        self._tensor_scalar = np.empty((3,), dtype=np.float32)
+        self._tensor_categorical = np.empty((0,), dtype=np.int32)
+        if self._sim is not None:
+            self._sim.write_state_into(self._tensor_scalar, self._tensor_categorical)
+        return self._tensor_scalar, self._tensor_categorical
+
+    def step_tensor(self, action_index: int):
+        if self._sim is None:
+            raise RuntimeError("Simulator not initialized; call reset_tensor() first")
+        if self._tensor_scalar is None or self._tensor_categorical is None:
+            raise RuntimeError("Tensor buffers not initialized; call reset_tensor() first")
+        self._sim.step(int(action_index))
+        self._sim.write_state_into(self._tensor_scalar, self._tensor_categorical)
+        return self._tensor_scalar, self._tensor_categorical
 
     def serialize_combat_state(self) -> str:
         if self._sim is None:

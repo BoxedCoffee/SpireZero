@@ -1,4 +1,5 @@
 #include <pybind11/pybind11.h>
+#include <pybind11/numpy.h>
 #include <pybind11/stl.h>
 
 #include <algorithm>
@@ -1387,6 +1388,52 @@ public:
         return d;
     }
 
+    void write_state_into(py::array_t<float> scalar_features, py::array_t<std::int32_t> categorical_features) {
+        sync_battle_state();
+
+        auto scalar_buf = scalar_features.request();
+        if (scalar_buf.ndim != 1) {
+            throw std::invalid_argument("scalar_features must be 1D");
+        }
+        if (scalar_buf.size < 3) {
+            throw std::invalid_argument("scalar_features too small");
+        }
+        if (scalar_buf.itemsize != static_cast<py::ssize_t>(sizeof(float))) {
+            throw std::invalid_argument("scalar_features dtype mismatch");
+        }
+
+        auto cat_buf = categorical_features.request();
+        if (cat_buf.ndim != 1) {
+            throw std::invalid_argument("categorical_features must be 1D");
+        }
+        if (cat_buf.itemsize != static_cast<py::ssize_t>(sizeof(std::int32_t))) {
+            throw std::invalid_argument("categorical_features dtype mismatch");
+        }
+
+        auto* scalar = static_cast<float*>(scalar_buf.ptr);
+
+        int cur_hp = gc_.curHp;
+        int max_hp = gc_.maxHp;
+        int gold = gc_.gold;
+        int block = 0;
+        if (gc_.screenState == sts::ScreenState::BATTLE && bc_) {
+            cur_hp = bc_->player.curHp;
+            max_hp = bc_->player.maxHp;
+            gold = bc_->player.gold;
+            block = bc_->player.block;
+        }
+
+        const float hp_frac = max_hp > 0 ? static_cast<float>(cur_hp) / static_cast<float>(max_hp) : 0.0f;
+        const float gold_norm = static_cast<float>(gold) / 500.0f;
+        const float block_norm = static_cast<float>(block) / 200.0f;
+
+        scalar[0] = hp_frac;
+        scalar[1] = gold_norm;
+        scalar[2] = block_norm;
+
+        (void)cat_buf;
+    }
+
     void override_card_reward(const std::vector<std::string>& card_ids) {
         if (!card_reward_open_) {
             return;
@@ -2254,6 +2301,12 @@ PYBIND11_MODULE(lightspeed_core, m) {
         )
         .def("step", &Simulator::step, py::arg("action_index"))
         .def("get_state_dict", &Simulator::get_state_dict)
+        .def(
+            "write_state_into",
+            &Simulator::write_state_into,
+            py::arg("scalar_features"),
+            py::arg("categorical_features")
+        )
         .def("override_card_reward", &Simulator::override_card_reward, py::arg("card_ids"))
         .def("set_card_blizz_randomizer", &Simulator::set_card_blizz_randomizer, py::arg("value"))
         .def("serialize_combat_state", &Simulator::serialize_combat_state)
