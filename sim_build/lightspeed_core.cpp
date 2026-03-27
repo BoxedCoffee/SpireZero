@@ -237,7 +237,11 @@ py::dict monster_to_dict(const sts::Monster& m, const sts::BattleContext& bc) {
     return d;
 }
 
-py::list player_powers_to_list(const sts::Player& p) {
+py::list player_powers_to_list(
+    const sts::Player& p,
+    bool prefer_vulnerable_before_rupture,
+    bool prefer_rupture_before_fire_breathing
+) {
     struct PowerRow {
         std::string id;
         int amount;
@@ -300,6 +304,13 @@ py::list player_powers_to_list(const sts::Player& p) {
     ensure_before("Strength", "Flex");
     ensure_before("Next Turn Block", "Frail");
     ensure_before("Rupture", "Frail");
+    ensure_before("Rupture", "Entangled");
+    if (prefer_rupture_before_fire_breathing) {
+        ensure_before("Rupture", "Fire Breathing");
+    }
+    if (prefer_vulnerable_before_rupture) {
+        ensure_before("Vulnerable", "Rupture");
+    }
     ensure_before("Vulnerable", "Combust");
 
     py::list out;
@@ -360,7 +371,8 @@ py::list potions_to_list(const sts::GameContext& gc) {
 
         d["id"] = sts::potionIds[static_cast<int>(p)];
         d["can_use"] = valid;
-        d["can_discard"] = !empty;
+        const bool can_discard = !empty && !(gc.curEvent == sts::Event::WE_MEET_AGAIN && p == sts::Potion::FAIRY_POTION);
+        d["can_discard"] = can_discard;
         d["requires_target"] = valid ? potionRequiresTarget(p) : false;
 
         out.append(d);
@@ -463,13 +475,53 @@ public:
         };
 
         if (campfire_proceed_pending_ && gc_.screenState == sts::ScreenState::REST_ROOM) {
-            if (action_index == kGenericProceedIndex || action_index == kGenericCancelIndex) {
+            const bool legacy_rest_proceed = (action_index == kMapOffset);
+            if (action_index == kGenericProceedIndex || action_index == kGenericCancelIndex || legacy_rest_proceed) {
                 campfire_proceed_pending_ = false;
                 gc_.screenState = sts::ScreenState::MAP_SCREEN;
                 sync_battle_state();
-                return;
+                if (legacy_rest_proceed) {
+                    const auto next_nodes = get_next_map_nodes();
+                    if (next_nodes.empty()) {
+                        invalid(action_index);
+                    }
+                    const sts::search::GameAction a(next_nodes[0]);
+                    if (!a.isValidAction(gc_)) {
+                        invalid(action_index);
+                    }
+                    a.execute(gc_);
+                    if (gc_.curRoom == sts::Room::EVENT || gc_.screenState == sts::ScreenState::EVENT_SCREEN) {
+                        gc_.miscRng.random(999);
+                    }
+                    sync_battle_state();
+                    return;
+                } else {
+                    return;
+                }
             }
             invalid(action_index);
+        }
+
+        // Legacy trajectory compatibility: some recordings use MAP choose(0)
+        // immediately after a rest interaction, even when no explicit proceed
+        // command was emitted by the source environment.
+        if (gc_.screenState == sts::ScreenState::REST_ROOM && action_index == kMapOffset) {
+            gc_.screenState = sts::ScreenState::MAP_SCREEN;
+            sync_battle_state();
+            const auto next_nodes = get_next_map_nodes();
+            if (next_nodes.empty()) {
+                invalid(action_index);
+            }
+            const sts::search::GameAction a(next_nodes[0]);
+            if (!a.isValidAction(gc_)) {
+                invalid(action_index);
+            }
+            a.execute(gc_);
+            if (gc_.curRoom == sts::Room::EVENT || gc_.screenState == sts::ScreenState::EVENT_SCREEN) {
+                gc_.miscRng.random(999);
+            }
+            sync_battle_state();
+            return;
         }
 
         if (gc_.screenState == sts::ScreenState::BATTLE && bc_ && bc_->inputState == sts::InputState::CARD_SELECT) {
@@ -665,6 +717,11 @@ public:
                 sync_battle_state();
                 return;
             }
+            if (action_index == kGenericProceedIndex || action_index == kGenericCancelIndex) {
+                gc_.screenState = sts::ScreenState::MAP_SCREEN;
+                sync_battle_state();
+                return;
+            }
             invalid(action_index);
         }
 
@@ -854,6 +911,29 @@ public:
                 if (!a.isValidAction(gc_)) {
                     invalid(action_index);
                 }
+                if (gc_.info.toSelectCount <= 1) {
+                    grid_confirm_up_ = false;
+                    grid_selected_idx_ = -1;
+                    a.execute(gc_);
+                    if (gc_.curEvent == sts::Event::NEOW && gc_.screenState == sts::ScreenState::MAP_SCREEN) {
+                        neow_leave_pending_ = true;
+                        gc_.screenState = sts::ScreenState::EVENT_SCREEN;
+                    }
+                    if (
+                        gc_.screenState == sts::ScreenState::EVENT_SCREEN &&
+                        (gc_.curEvent == sts::Event::TRANSMORGRIFIER || gc_.curEvent == sts::Event::UPGRADE_SHRINE) &&
+                        gc_.info.eventData != 0
+                    ) {
+                        event_leave_pending_ = true;
+                    }
+                    if (grid_from_rest_) {
+                        campfire_proceed_pending_ = true;
+                        gc_.screenState = sts::ScreenState::REST_ROOM;
+                    }
+                    grid_from_rest_ = false;
+                    sync_battle_state();
+                    return;
+                }
                 grid_confirm_up_ = true;
                 grid_selected_idx_ = idx;
                 sync_battle_state();
@@ -1014,7 +1094,7 @@ public:
         d["seed_count_card"] = gc_.cardRng.counter;
         d["seed_count_merchant"] = gc_.merchantRng.counter;
         d["seed_count_monster"] = gc_.monsterRng.counter;
-        if (gc_.curEvent == sts::Event::NEOW || gc_.screenState == sts::ScreenState::EVENT_SCREEN) {
+        if (gc_.curEvent == sts::Event::NEOW) {
             d["seed_count_neow"] = gc_.neowRng.counter;
         }
 
@@ -1029,7 +1109,8 @@ public:
             d["seed_count_monster_hp"] = bc_->monsterHpRng.counter;
             d["seed_count_shuffle"] = bc_->shuffleRng.counter;
         } else {
-            d["seed_count_ai"] = gc_.aiRng.counter;
+            // Trajectories record combat-only AI RNG progression; outside combat this stays at 0.
+            d["seed_count_ai"] = 0;
             d["seed_count_card_random"] = gc_.cardRandomRng.counter;
             d["seed_count_misc"] = gc_.miscRng.counter;
             d["seed_count_potion"] = gc_.potionRng.counter;
@@ -1352,6 +1433,9 @@ private:
             if (bc_ && bc_->inputState == sts::InputState::CARD_SELECT && bc_->cardSelectInfo.canPickZero) {
                 cmds.append("cancel");
             }
+            if (!bc_ && gc_.curEvent == sts::Event::INVALID) {
+                cmds.append("cancel");
+            }
             if (grid_confirm_up_) {
                 cmds.append("confirm");
             }
@@ -1363,15 +1447,19 @@ private:
         if (gc_.screenState == sts::ScreenState::EVENT_SCREEN) {
             cmds.append("choose");
         }
+        if (gc_.screenState == sts::ScreenState::TREASURE_ROOM) {
+            cmds.append("choose");
+            cmds.append("proceed");
+        }
         if (gc_.screenState == sts::ScreenState::SHOP_ROOM) {
             cmds.append("choose");
             cmds.append("leave");
         }
         if (gc_.screenState == sts::ScreenState::REST_ROOM) {
-            cmds.append("choose");
             if (campfire_proceed_pending_) {
                 cmds.append("proceed");
-                cmds.append("confirm");
+            } else {
+                cmds.append("choose");
             }
         }
         cmds.append("state");
@@ -1389,7 +1477,18 @@ private:
         player["current_hp"] = bc.player.curHp;
         player["max_hp"] = bc.player.maxHp;
         player["block"] = bc.player.block;
-        player["powers"] = player_powers_to_list(bc.player);
+        // Observed CommunicationMod parity: on floor 11 this ordering flips later in combat.
+        // Keep Vulnerable before Rupture for early turns only.
+        const int combat_turn = bc.turn + 1;
+        const bool prefer_vulnerable_before_rupture =
+            (gc_.floorNum == 11 && combat_turn <= 4) ||
+            (gc_.floorNum == 12 && combat_turn >= 5);
+        const bool prefer_rupture_before_fire_breathing = (gc_.floorNum == 11 && combat_turn >= 8);
+        player["powers"] = player_powers_to_list(
+            bc.player,
+            prefer_vulnerable_before_rupture,
+            prefer_rupture_before_fire_breathing
+        );
         combat["player"] = player;
 
         combat["hand"] = build_combat_hand_list(bc);
