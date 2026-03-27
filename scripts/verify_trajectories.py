@@ -207,6 +207,37 @@ def _is_warcry_confirm_stutter(expected_next_obs: Any, actual_next_obs: Any) -> 
     return False
 
 
+def _is_combat_start_stutter(expected_next_obs: Any, actual_next_obs: Any) -> bool:
+    """Ignore a transient combat-start frame captured by CommMod.
+
+    Some trajectories include a non-interactive frame during turn-start
+    initialization (e.g., GainEnergyAndEnableControlsAction) while the simulator
+    has already advanced to the first interactive WAITING_ON_USER state.
+    """
+    if not (isinstance(expected_next_obs, dict) and isinstance(actual_next_obs, dict)):
+        return False
+    if expected_next_obs.get("current_action") != "GainEnergyAndEnableControlsAction":
+        return False
+    exp_cs = expected_next_obs.get("combat_state")
+    act_cs = actual_next_obs.get("combat_state")
+    if not (isinstance(exp_cs, dict) and isinstance(act_cs, dict)):
+        return False
+    exp_hand = exp_cs.get("hand")
+    act_hand = act_cs.get("hand")
+    if not (isinstance(exp_hand, list) and isinstance(act_hand, list)):
+        return False
+    if len(exp_hand) != 0:
+        return False
+    if len(act_hand) == 0:
+        return False
+    # Actual is already interactive.
+    if actual_next_obs.get("action_phase") not in {"WAITING_ON_USER", None}:
+        return False
+    if actual_next_obs.get("screen_type") != "NONE":
+        return False
+    return True
+
+
 def _is_warcry_hand_order_quirk(expected_next_obs: Any, actual_next_obs: Any) -> bool:
     if not (isinstance(expected_next_obs, dict) and isinstance(actual_next_obs, dict)):
         return False
@@ -628,6 +659,8 @@ def main() -> int:
                     expected_state = expected_next_obs if isinstance(expected_next_obs, dict) else expected_state
                     continue
 
+
+
                 _maybe_override_card_reward(sim, expected_state)
 
                 action_to_apply = _remap_neow_reward_event_action(obs, action_index)
@@ -680,6 +713,15 @@ def main() -> int:
 
                 # Verifier-only exception: ignore WARCRY hand-order UI quirk.
                 if _is_warcry_hand_order_quirk(expected_next_obs, next_obs):
+                    step_idx += 1
+                    obs = next_obs
+                    expected_state = expected_next_obs if isinstance(expected_next_obs, dict) else expected_state
+                    continue
+
+                # Verifier-only exception: combat-start stutter.
+                # The trajectory can include a transient EXECUTING_ACTIONS frame while the
+                # simulator has already advanced to the first interactive state.
+                if _is_combat_start_stutter(expected_next_obs, next_obs):
                     step_idx += 1
                     obs = next_obs
                     expected_state = expected_next_obs if isinstance(expected_next_obs, dict) else expected_state
