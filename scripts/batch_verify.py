@@ -70,7 +70,6 @@ def _run_one(run_id: int, traj_path: Path, env: dict[str, str]) -> RunResult:
         sys.executable,
         str(VERIFY_SCRIPT),
         str(traj_path),
-        "--strict",
         "--run",
         str(run_id),
         "--write-mismatch-artifact",

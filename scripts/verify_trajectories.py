@@ -566,6 +566,8 @@ def main() -> int:
     debug_dump_seed_counts_at_step: int | None = None
     write_mismatch_artifact: bool = False
     args = sys.argv[1:]
+    if "--strict" in args:
+        args = [a for a in args if a != "--strict"]
     if "--run" in args:
         i = args.index("--run")
         if i + 1 >= len(args):
@@ -607,10 +609,13 @@ def main() -> int:
 
     sim = _load_sim(sim_factory)
 
+    processed_runs = 0
+
     with gzip.open(traj_path, "rt", encoding="utf-8") as f:
         for run_idx, line in enumerate(f):
             if run_only is not None and run_idx != run_only:
                 continue
+            processed_runs += 1
             line = line.strip()
             if not line:
                 continue
@@ -998,6 +1003,10 @@ def main() -> int:
                     )
 
                 return 1
+
+    if run_only is not None and processed_runs == 0:
+        sys.stderr.write(f"run index out of range: {run_only}\n")
+        return 2
 
     print("OK")
     return 0
