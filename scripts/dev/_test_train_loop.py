@@ -29,20 +29,20 @@ def main() -> None:
 
     optimizer = torch.optim.AdamW(network.parameters(), lr=1e-4)
 
-    for ep in range(3):
+    batch_size = 8
+    while len(buffer) < batch_size:
         episode = play_episode(
             env,
-            MCTSConfig(num_simulations=25, max_steps=5, sample_actions=True, seed=123 + ep),
+            MCTSConfig(num_simulations=10, max_steps=5, sample_actions=True, seed=123 + len(buffer)),
             network,
         )
         buffer.add_episode(episode)
 
-        if len(buffer) >= 32:
-            batch = buffer.sample(32)
-            losses = train_step(network=network, optimizer=optimizer, batch=batch, device=device)
-            print("ep", ep, "loss", losses.total, "p", losses.policy, "v", losses.value)
-        else:
-            print("ep", ep, "buffer", len(buffer))
+    batch = buffer.sample(batch_size)
+
+    for i in range(10):
+        losses = train_step(network=network, optimizer=optimizer, batch=batch, device=device)
+        print("step", i, "loss", losses.total, "p", losses.policy, "v", losses.value)
 
 
 if __name__ == "__main__":

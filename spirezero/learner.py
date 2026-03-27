@@ -48,11 +48,9 @@ def train_step(*, network: Any, optimizer: Any, batch: Any, device: Any | None =
 
     value_loss = F.mse_loss(pred_v, target_z)
 
-    try:
-        policy_loss = F.cross_entropy(pred_pi_logits, target_pi)
-    except TypeError:
-        logp = F.log_softmax(pred_pi_logits, dim=-1)
-        policy_loss = -(target_pi * logp).sum(dim=-1).mean()
+    target_pi = target_pi / target_pi.sum(dim=-1, keepdim=True).clamp(min=1e-8)
+    logp = F.log_softmax(pred_pi_logits, dim=-1)
+    policy_loss = -(target_pi * logp).sum(dim=-1).mean()
 
     loss = value_loss + policy_loss
     loss.backward()
