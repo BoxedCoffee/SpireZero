@@ -17,6 +17,7 @@ sys.path.insert(0, str(repo_root))
 def _parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser()
     p.add_argument("--impl", choices=["env", "core"], default="env")
+    p.add_argument("--mode", choices=["full", "step-only", "compare"], default="full")
     p.add_argument("--steps", type=int, default=10_000)
     p.add_argument("--seed", type=int, default=8200308523772694147)
     p.add_argument("--character-class", type=str, default="IRONCLAD")
@@ -99,32 +100,127 @@ def _action_for_obs(obs: dict[str, Any], *, cfg: Any, rng: random.Random, policy
     return cfg.generic_cancel_index
 
 
-def _load_impl(name: str, *, seed: int, character_class: str, ascension: int):
+class _Backend:
+    def reset_full(self) -> dict[str, Any]:
+        raise NotImplementedError
+
+    def step_full(self, action_index: int) -> dict[str, Any]:
+        raise NotImplementedError
+
+    def step_only(self, action_index: int) -> None:
+        raise NotImplementedError
+
+
+def _make_backend(name: str, *, seed: int, character_class: str, ascension: int) -> _Backend:
     if name == "env":
         from spirezero.sim_factory import make_sim
 
-        sim = make_sim()
-        obs = sim.reset(seed=seed, character_class=character_class, ascension=ascension)
-        step_fn = sim.step
-        reset_fn = lambda: sim.reset(seed=seed, character_class=character_class, ascension=ascension)
-        return obs, step_fn, reset_fn
+        class EnvBackend(_Backend):
+            def __init__(self) -> None:
+                self._sim = make_sim()
+
+            def reset_full(self) -> dict[str, Any]:
+                return self._sim.reset(seed=seed, character_class=character_class, ascension=ascension)
+
+            def step_full(self, action_index: int) -> dict[str, Any]:
+                return self._sim.step(int(action_index))
+
+            def step_only(self, action_index: int) -> None:
+                core = getattr(self._sim, "_sim", None)
+                if core is None:
+                    raise RuntimeError("env backend not initialized")
+                core.step(int(action_index))
+
+        return EnvBackend()
 
     import lightspeed_core  # type: ignore
 
     auto_resolve = os.environ.get("STS_AUTO_RESOLVE_NEOW", "1").strip().lower() not in {"0", "false", "no"}
-    sim = lightspeed_core.Simulator(int(seed), str(character_class), int(ascension), auto_resolve_neow=auto_resolve)
-    obs = sim.get_state_dict()
 
-    def step_fn(action_index: int):
-        sim.step(int(action_index))
-        return sim.get_state_dict()
+    class CoreBackend(_Backend):
+        def __init__(self) -> None:
+            self._sim = lightspeed_core.Simulator(
+                int(seed),
+                str(character_class),
+                int(ascension),
+                auto_resolve_neow=auto_resolve,
+            )
 
-    def reset_fn():
-        nonlocal sim
-        sim = lightspeed_core.Simulator(int(seed), str(character_class), int(ascension), auto_resolve_neow=auto_resolve)
-        return sim.get_state_dict()
+        def reset_full(self) -> dict[str, Any]:
+            self._sim = lightspeed_core.Simulator(
+                int(seed),
+                str(character_class),
+                int(ascension),
+                auto_resolve_neow=auto_resolve,
+            )
+            return self._sim.get_state_dict()
 
-    return obs, step_fn, reset_fn
+        def step_full(self, action_index: int) -> dict[str, Any]:
+            self._sim.step(int(action_index))
+            return self._sim.get_state_dict()
+
+        def step_only(self, action_index: int) -> None:
+            self._sim.step(int(action_index))
+
+    return CoreBackend()
+
+
+def _make_action_plan(
+    backend: _Backend,
+    *,
+    cfg: Any,
+    rng: random.Random,
+    policy: str,
+    warmup_steps: int,
+    steps: int,
+) -> list[int]:
+    import numpy as np
+
+    from spirezero.action_mask import get_legal_action_mask
+
+    obs = backend.reset_full()
+    actions: list[int] = []
+    total = warmup_steps + steps
+    for _ in range(total):
+        mask = get_legal_action_mask(obs)
+        if policy == "random":
+            legal = np.flatnonzero(mask)
+            if len(legal) == 0:
+                raise RuntimeError("no legal actions")
+            a = int(rng.choice(legal))
+        else:
+            if bool(mask[cfg.end_turn_index]):
+                a = int(cfg.end_turn_index)
+            else:
+                legal = np.flatnonzero(mask)
+                if len(legal) == 0:
+                    raise RuntimeError("no legal actions")
+                a = int(legal[0])
+        actions.append(int(a))
+        obs = backend.step_full(int(a))
+    return actions
+
+
+def _run_full_replay(backend: _Backend, *, actions: list[int], warmup_steps: int) -> float:
+    _ = backend.reset_full()
+    for a in actions[:warmup_steps]:
+        _ = backend.step_full(int(a))
+
+    start = time.perf_counter()
+    for a in actions[warmup_steps:]:
+        _ = backend.step_full(int(a))
+    return time.perf_counter() - start
+
+
+def _run_step_only_replay(backend: _Backend, *, actions: list[int], warmup_steps: int) -> float:
+    _ = backend.reset_full()
+    for a in actions[:warmup_steps]:
+        backend.step_only(int(a))
+
+    start = time.perf_counter()
+    for a in actions[warmup_steps:]:
+        backend.step_only(int(a))
+    return time.perf_counter() - start
 
 
 def main() -> int:
@@ -134,45 +230,108 @@ def main() -> int:
 
     rng = random.Random(int(args.rng_seed))
 
-    obs, step_fn, reset_fn = _load_impl(
-        args.impl,
-        seed=int(args.seed),
-        character_class=str(args.character_class),
-        ascension=int(args.ascension),
-    )
-
-    screens = Counter()
-    resets = 0
-
     total_target = int(args.steps)
     warmup = max(0, int(args.warmup_steps))
 
-    for _ in range(warmup):
-        a = _action_for_obs(obs, cfg=cfg, rng=rng, policy=str(args.policy))
-        try:
-            obs = step_fn(a)
-        except Exception:
-            obs = reset_fn()
-            resets += 1
+    if args.mode == "full":
+        backend = _make_backend(
+            args.impl,
+            seed=int(args.seed),
+            character_class=str(args.character_class),
+            ascension=int(args.ascension),
+        )
+        obs = backend.reset_full()
+        screens = Counter()
+        resets = 0
 
-    start = time.perf_counter()
+        for _ in range(warmup):
+            a = _action_for_obs(obs, cfg=cfg, rng=rng, policy=str(args.policy))
+            try:
+                obs = backend.step_full(int(a))
+            except Exception:
+                obs = backend.reset_full()
+                resets += 1
 
-    for _ in range(total_target):
-        screens[str(obs.get("screen_type", "<missing>")).upper()] += 1
-        a = _action_for_obs(obs, cfg=cfg, rng=rng, policy=str(args.policy))
-        try:
-            obs = step_fn(a)
-        except Exception:
-            obs = reset_fn()
-            resets += 1
+        start = time.perf_counter()
+        for _ in range(total_target):
+            screens[str(obs.get("screen_type", "<missing>")).upper()] += 1
+            a = _action_for_obs(obs, cfg=cfg, rng=rng, policy=str(args.policy))
+            try:
+                obs = backend.step_full(int(a))
+            except Exception:
+                obs = backend.reset_full()
+                resets += 1
+        elapsed = time.perf_counter() - start
+        sps = total_target / elapsed if elapsed > 0 else 0.0
 
-    elapsed = time.perf_counter() - start
-    sps = total_target / elapsed if elapsed > 0 else 0.0
+        print(
+            f"impl={args.impl} mode={args.mode} policy={args.policy} steps={total_target} "
+            f"elapsed_s={elapsed:.6f} sps={sps:.2f} resets={resets}"
+        )
+        top = screens.most_common(10)
+        print("top_screens=" + ",".join(f"{k}:{v}" for k, v in top))
+        return 0
 
-    print(f"impl={args.impl} policy={args.policy} steps={total_target} elapsed_s={elapsed:.6f} sps={sps:.2f} resets={resets}")
-    top = screens.most_common(10)
-    print("top_screens=" + ",".join(f"{k}:{v}" for k, v in top))
-    return 0
+    if args.mode in {"step-only", "compare"}:
+        plan_backend = _make_backend(
+            args.impl,
+            seed=int(args.seed),
+            character_class=str(args.character_class),
+            ascension=int(args.ascension),
+        )
+        actions = _make_action_plan(
+            plan_backend,
+            cfg=cfg,
+            rng=rng,
+            policy=str(args.policy),
+            warmup_steps=warmup,
+            steps=total_target,
+        )
+
+        if args.mode == "step-only":
+            step_backend = _make_backend(
+                args.impl,
+                seed=int(args.seed),
+                character_class=str(args.character_class),
+                ascension=int(args.ascension),
+            )
+            elapsed = _run_step_only_replay(step_backend, actions=actions, warmup_steps=warmup)
+            sps = total_target / elapsed if elapsed > 0 else 0.0
+            print(
+                f"impl={args.impl} mode={args.mode} policy={args.policy} steps={total_target} "
+                f"elapsed_s={elapsed:.6f} sps={sps:.2f}"
+            )
+            return 0
+
+        full_backend = _make_backend(
+            args.impl,
+            seed=int(args.seed),
+            character_class=str(args.character_class),
+            ascension=int(args.ascension),
+        )
+        step_backend = _make_backend(
+            args.impl,
+            seed=int(args.seed),
+            character_class=str(args.character_class),
+            ascension=int(args.ascension),
+        )
+
+        full_elapsed = _run_full_replay(full_backend, actions=actions, warmup_steps=warmup)
+        step_elapsed = _run_step_only_replay(step_backend, actions=actions, warmup_steps=warmup)
+
+        full_sps = total_target / full_elapsed if full_elapsed > 0 else 0.0
+        step_sps = total_target / step_elapsed if step_elapsed > 0 else 0.0
+        overhead_pct = ((full_elapsed - step_elapsed) / full_elapsed * 100.0) if full_elapsed > 0 else 0.0
+
+        print(
+            f"impl={args.impl} mode=compare policy={args.policy} steps={total_target} "
+            f"full_elapsed_s={full_elapsed:.6f} full_sps={full_sps:.2f} "
+            f"step_only_elapsed_s={step_elapsed:.6f} step_only_sps={step_sps:.2f} "
+            f"overhead_pct={overhead_pct:.2f}"
+        )
+        return 0
+
+    raise RuntimeError(f"unsupported mode: {args.mode}")
 
 
 if __name__ == "__main__":
