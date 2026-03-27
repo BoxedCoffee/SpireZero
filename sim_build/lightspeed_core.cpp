@@ -5,10 +5,12 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cmath>
 #include <cstdint>
 #include <execution>
 #include <iostream>
 #include <memory>
+#include <numeric>
 #include <nlohmann/json.hpp>
 #include <stdexcept>
 #include <string>
@@ -1569,6 +1571,171 @@ public:
         battle_card_confirm_up_ = bridge.value("battle_card_confirm_up", false);
     }
 
+    void write_state_v1_into(
+        py::array_t<float> global_feats,
+        py::array_t<std::int32_t> hand_ids,
+        py::array_t<float> hand_feats,
+        py::array_t<bool> hand_mask,
+        py::array_t<std::int32_t> monster_ids,
+        py::array_t<float> monster_feats,
+        py::array_t<bool> monster_mask
+    ) {
+        sync_battle_state();
+
+        if (global_feats.ndim() != 1 || global_feats.shape(0) != 16) {
+            throw std::invalid_argument("global_feats must be float32[16]");
+        }
+        if (hand_ids.ndim() != 1 || hand_ids.shape(0) != kMaxHand) {
+            throw std::invalid_argument("hand_ids must be int32[20]");
+        }
+        if (hand_feats.ndim() != 2 || hand_feats.shape(0) != kMaxHand || hand_feats.shape(1) != 8) {
+            throw std::invalid_argument("hand_feats must be float32[20,8]");
+        }
+        if (hand_mask.ndim() != 1 || hand_mask.shape(0) != kMaxHand) {
+            throw std::invalid_argument("hand_mask must be bool[20]");
+        }
+        if (monster_ids.ndim() != 1 || monster_ids.shape(0) != kMaxMonsters) {
+            throw std::invalid_argument("monster_ids must be int32[6]");
+        }
+        if (monster_feats.ndim() != 2 || monster_feats.shape(0) != kMaxMonsters || monster_feats.shape(1) != 12) {
+            throw std::invalid_argument("monster_feats must be float32[6,12]");
+        }
+        if (monster_mask.ndim() != 1 || monster_mask.shape(0) != kMaxMonsters) {
+            throw std::invalid_argument("monster_mask must be bool[6]");
+        }
+
+        auto g = global_feats.mutable_unchecked<1>();
+        auto h_id = hand_ids.mutable_unchecked<1>();
+        auto h_f = hand_feats.mutable_unchecked<2>();
+        auto h_m = hand_mask.mutable_unchecked<1>();
+        auto m_id = monster_ids.mutable_unchecked<1>();
+        auto m_f = monster_feats.mutable_unchecked<2>();
+        auto m_m = monster_mask.mutable_unchecked<1>();
+
+        const auto clip01 = [](float v) { return std::clamp(v, 0.0f, 1.0f); };
+        const auto norm_int = [&](int v, float denom) { return denom <= 0.0f ? 0.0f : static_cast<float>(v) / denom; };
+        const auto hp_frac = [](int cur, int max) {
+            if (max <= 0) {
+                return 0.0f;
+            }
+            return std::clamp(static_cast<float>(cur) / static_cast<float>(max), 0.0f, 1.0f);
+        };
+        const auto clamp_div = [](int v, int lo, int hi, float denom) {
+            const int clamped = std::clamp(v, lo, hi);
+            return denom <= 0.0f ? 0.0f : static_cast<float>(clamped) / denom;
+        };
+
+        const bool in_combat = (gc_.screenState == sts::ScreenState::BATTLE && bc_);
+
+        const int player_block = in_combat ? bc_->player.block : 0;
+        const int player_energy = in_combat ? bc_->player.energy : 0;
+        const int turn = in_combat ? bc_->turn : 0;
+
+        const int draw_count = in_combat ? static_cast<int>(bc_->cards.drawPile.size()) : 0;
+        const int discard_count = in_combat ? static_cast<int>(bc_->cards.discardPile.size()) : 0;
+        const int exhaust_count = in_combat ? static_cast<int>(bc_->cards.exhaustPile.size()) : 0;
+
+        g(0) = hp_frac(gc_.curHp, gc_.maxHp);
+        g(1) = clip01(norm_int(player_block, 200.0f));
+        g(2) = clip01(norm_int(player_energy, 5.0f));
+        g(3) = clip01(norm_int(turn, 20.0f));
+        g(4) = norm_int(gc_.gold, 500.0f);
+        g(5) = norm_int(gc_.act, 4.0f);
+        g(6) = norm_int(gc_.floorNum, 60.0f);
+        g(7) = norm_int(gc_.ascension, 20.0f);
+        g(8) = norm_int(gc_.potionCount, 5.0f);
+        g(9) = norm_int(gc_.potionCapacity, 5.0f);
+        g(10) = in_combat ? norm_int(bc_->monsters.monstersAlive, static_cast<float>(kMaxMonsters)) : 0.0f;
+        g(11) = in_combat ? 1.0f : 0.0f;
+        g(12) = static_cast<float>(static_cast<int>(gc_.screenState));
+        g(13) = norm_int(draw_count, 60.0f);
+        g(14) = norm_int(discard_count, 60.0f);
+        g(15) = norm_int(exhaust_count, 60.0f);
+
+        for (int i = 0; i < kMaxHand; ++i) {
+            h_id(i) = 0;
+            h_m(i) = false;
+            for (int j = 0; j < 8; ++j) {
+                h_f(i, j) = 0.0f;
+            }
+        }
+
+        if (in_combat) {
+            const int n = std::min(bc_->cards.cardsInHand, kMaxHand);
+            for (int i = 0; i < n; ++i) {
+                const auto& c = bc_->cards.hand[i];
+                h_id(i) = static_cast<std::int32_t>(c.getId());
+                h_m(i) = true;
+
+                const float cost_for_turn = clamp_div(static_cast<int>(c.costForTurn), -1, 3, 3.0f);
+                const float base_cost = clamp_div(static_cast<int>(c.cost), -1, 3, 3.0f);
+                const float upgraded = c.upgraded ? 1.0f : 0.0f;
+                const float free_to_play_once = c.freeToPlayOnce ? 1.0f : 0.0f;
+                const float retain = c.retain ? 1.0f : 0.0f;
+                const float requires_target = c.requiresTarget() ? 1.0f : 0.0f;
+
+                bool playable = false;
+                if (c.requiresTarget()) {
+                    for (int t = 0; t < bc_->monsters.monsterCount; ++t) {
+                        if (bc_->monsters.arr[t].isTargetable() && c.canUse(*bc_, t, false)) {
+                            playable = true;
+                            break;
+                        }
+                    }
+                } else {
+                    playable = c.canUse(*bc_, 0, false);
+                }
+
+                const float is_playable = playable ? 1.0f : 0.0f;
+                const float card_type_id = static_cast<float>(static_cast<int>(c.getType()));
+
+                h_f(i, 0) = cost_for_turn;
+                h_f(i, 1) = base_cost;
+                h_f(i, 2) = upgraded;
+                h_f(i, 3) = free_to_play_once;
+                h_f(i, 4) = retain;
+                h_f(i, 5) = requires_target;
+                h_f(i, 6) = is_playable;
+                h_f(i, 7) = card_type_id;
+            }
+        }
+
+        for (int i = 0; i < kMaxMonsters; ++i) {
+            m_id(i) = 0;
+            m_m(i) = false;
+            for (int j = 0; j < 12; ++j) {
+                m_f(i, j) = 0.0f;
+            }
+        }
+
+        if (in_combat) {
+            const int n = std::min(bc_->monsters.monsterCount, kMaxMonsters);
+            for (int i = 0; i < n; ++i) {
+                const auto& m = bc_->monsters.arr[i];
+                m_id(i) = static_cast<std::int32_t>(m.id);
+                m_m(i) = true;
+
+                const auto dmg = m.getMoveBaseDamage(*bc_);
+                const int base_damage = dmg.damage;
+                const int adjusted_damage = m.calculateDamageToPlayer(*bc_, base_damage);
+                const int hits = dmg.attackCount;
+
+                m_f(i, 0) = hp_frac(m.curHp, m.maxHp);
+                m_f(i, 1) = clip01(norm_int(m.block, 200.0f));
+                m_f(i, 2) = m.isTargetable() ? 1.0f : 0.0f;
+                m_f(i, 3) = base_damage > 0 ? 1.0f : 0.0f;
+                m_f(i, 4) = norm_int(base_damage, 40.0f);
+                m_f(i, 5) = norm_int(adjusted_damage, 40.0f);
+                m_f(i, 6) = norm_int(hits, 5.0f);
+                m_f(i, 7) = norm_int(m.vulnerable, 10.0f);
+                m_f(i, 8) = norm_int(m.weak, 10.0f);
+                m_f(i, 9) = norm_int(m.poison, 30.0f);
+                m_f(i, 10) = clamp_div(m.strength, -10, 10, 10.0f);
+                m_f(i, 11) = norm_int(m.artifact, 5.0f);
+            }
+        }
+    }
+
 private:
     sts::GameContext gc_;
     std::unique_ptr<sts::BattleContext> bc_;
@@ -2537,7 +2704,18 @@ PYBIND11_MODULE(lightspeed_core, m) {
         .def("serialize_combat_state", &Simulator::serialize_combat_state)
         .def("load_combat_state", &Simulator::load_combat_state, py::arg("snapshot_json"))
         .def("save_state_to_bytes", &Simulator::save_state_to_bytes)
-        .def("load_state_from_bytes", &Simulator::load_state_from_bytes, py::arg("snapshot_bytes"));
+        .def("load_state_from_bytes", &Simulator::load_state_from_bytes, py::arg("snapshot_bytes"))
+        .def(
+            "write_state_v1_into",
+            &Simulator::write_state_v1_into,
+            py::arg("global_feats"),
+            py::arg("hand_ids"),
+            py::arg("hand_feats"),
+            py::arg("hand_mask"),
+            py::arg("monster_ids"),
+            py::arg("monster_feats"),
+            py::arg("monster_mask")
+        );
 
     py::class_<SimulatorGroup>(m, "SimulatorGroup")
         .def(
