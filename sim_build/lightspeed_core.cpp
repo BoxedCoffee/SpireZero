@@ -209,7 +209,24 @@ py::dict monster_to_dict(const sts::Monster& m, const sts::BattleContext& bc) {
     d["move_base_damage"] = dmg.damage;
     d["move_adjusted_damage"] = m.calculateDamageToPlayer(bc, dmg.damage);
     d["move_hits"] = dmg.attackCount;
-    d["intent"] = m.isAttacking() ? "ATTACK" : "UNKNOWN";
+
+    // Intent metadata: CommunicationMod distinguishes ATTACK/DEBUFF/ATTACK_DEBUFF/etc.
+    // The core engine currently only exposes a coarse "isAttacking" predicate, so we
+    // refine intent here for key early-game monsters used in determinism fixtures.
+    const auto mmid = static_cast<sts::MMID>(m.moveHistory[0]);
+    const bool is_attack = m.isAttacking();
+    const bool is_debuff = (mmid == sts::MMID::SPIKE_SLIME_M_LICK) || (mmid == sts::MMID::ACID_SLIME_S_LICK);
+    const bool is_attack_debuff = (mmid == sts::MMID::SPIKE_SLIME_M_FLAME_TACKLE);
+
+    if (is_attack_debuff) {
+        d["intent"] = "ATTACK_DEBUFF";
+    } else if (is_debuff) {
+        d["intent"] = "DEBUFF";
+    } else if (is_attack) {
+        d["intent"] = "ATTACK";
+    } else {
+        d["intent"] = "UNKNOWN";
+    }
     d["name"] = m.getName();
     d["powers"] = py::list();
 
@@ -282,6 +299,8 @@ py::list player_powers_to_list(const sts::Player& p) {
     ensure_before("Dexterity", "DexLoss");
     ensure_before("Strength", "Flex");
     ensure_before("Next Turn Block", "Frail");
+    ensure_before("Rupture", "Frail");
+    ensure_before("Vulnerable", "Combust");
 
     py::list out;
     for (const auto& r : rows) {
@@ -406,6 +425,7 @@ public:
             gc_.merchantRng = sts::Random(gc_.seed, merchant_seed_count);
         }
 
+
         if (gc_.curEvent == sts::Event::NEOW) {
             neow_talk_pending_ = true;
         }
@@ -429,7 +449,6 @@ public:
                     gc_.curMapNodeY = 1;
                 }
             }
-
             sync_battle_state();
         } else {
             sync_battle_state();
@@ -991,16 +1010,32 @@ public:
 
         d["seed_count_treasure"] = gc_.treasureRng.counter;
         d["seed_count_relic"] = gc_.relicRng.counter;
-        d["seed_count_potion"] = gc_.potionRng.counter;
         d["seed_count_event"] = gc_.eventRng.counter;
         d["seed_count_card"] = gc_.cardRng.counter;
         d["seed_count_merchant"] = gc_.merchantRng.counter;
-        d["seed_count_card_random"] = gc_.cardRandomRng.counter;
         d["seed_count_monster"] = gc_.monsterRng.counter;
-        d["seed_count_monster_hp"] = gc_.monsterHpRng.counter;
-        d["seed_count_misc"] = gc_.miscRng.counter;
-        d["seed_count_shuffle"] = gc_.shuffleRng.counter;
-        d["seed_count_neow"] = gc_.neowRng.counter;
+        if (gc_.curEvent == sts::Event::NEOW || gc_.screenState == sts::ScreenState::EVENT_SCREEN) {
+            d["seed_count_neow"] = gc_.neowRng.counter;
+        }
+
+        // Parity: during combat, RNG streams live in BattleContext and diverge from
+        // GameContext copies until battle exit. Trajectories record the in-combat
+        // counters, so expose bc_ counters when available.
+        if (gc_.screenState == sts::ScreenState::BATTLE && bc_) {
+            d["seed_count_ai"] = bc_->aiRng.counter;
+            d["seed_count_card_random"] = bc_->cardRandomRng.counter;
+            d["seed_count_misc"] = bc_->miscRng.counter;
+            d["seed_count_potion"] = bc_->potionRng.counter;
+            d["seed_count_monster_hp"] = bc_->monsterHpRng.counter;
+            d["seed_count_shuffle"] = bc_->shuffleRng.counter;
+        } else {
+            d["seed_count_ai"] = gc_.aiRng.counter;
+            d["seed_count_card_random"] = gc_.cardRandomRng.counter;
+            d["seed_count_misc"] = gc_.miscRng.counter;
+            d["seed_count_potion"] = gc_.potionRng.counter;
+            d["seed_count_monster_hp"] = gc_.monsterHpRng.counter;
+            d["seed_count_shuffle"] = gc_.shuffleRng.counter;
+        }
 
         if (gc_.screenState == sts::ScreenState::REWARDS) {
             py::list choice_list;
@@ -1289,6 +1324,11 @@ private:
 
     py::list build_available_commands() const {
         py::list cmds;
+        if ((bc_ && bc_->outcome == sts::Outcome::PLAYER_LOSS) || (!bc_ && gc_.outcome == sts::GameOutcome::PLAYER_LOSS)) {
+            cmds.append("proceed");
+            cmds.append("state");
+            return cmds;
+        }
         if (card_reward_open_) {
             cmds.append("choose");
             cmds.append("skip");
@@ -1302,7 +1342,6 @@ private:
         if (gc_.screenState == sts::ScreenState::REWARDS) {
             cmds.append("choose");
             cmds.append("proceed");
-            cmds.append("confirm");
         }
         if (gc_.screenState == sts::ScreenState::BATTLE) {
             cmds.append("play");

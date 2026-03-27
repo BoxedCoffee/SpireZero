@@ -58,6 +58,7 @@ namespace sts {
 
         static Action MonsterGainBlock(int idx, int amount);
         static Action RollMove(int monsterIdx);
+        static Action RollMoveWithTag(int monsterIdx, const char* tag);
         static Action ReactiveRollMove();
 
         static Action NoOpRollMove();
