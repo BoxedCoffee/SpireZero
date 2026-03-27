@@ -100,7 +100,7 @@ std::string screen_type_from_state(sts::ScreenState s) {
         case sts::ScreenState::BOSS_RELIC_REWARDS:
             return "BOSS_REWARD";
         case sts::ScreenState::SHOP_ROOM:
-            return "SHOP_SCREEN";
+            return "SHOP_ROOM";
         case sts::ScreenState::REST_ROOM:
             return "REST";
         case sts::ScreenState::TREASURE_ROOM:
@@ -1132,6 +1132,21 @@ public:
         }
 
         if (gc_.screenState == sts::ScreenState::SHOP_ROOM) {
+            // SHOP_ROOM has two phases in our wrapper:
+            // - shop_open_ == false: the outer choice screen (choice_list=["shop"]).
+            // - shop_open_ == true: the actual shop UI.
+            // Some trajectories emit a generic proceed to leave from the outer screen.
+            if (!shop_open_ && (action_index == kGenericProceedIndex || action_index == kGenericCancelIndex || action_index == kMapOffset)) {
+                const sts::search::GameAction a(sts::search::GameAction::RewardsActionType::SKIP);
+                if (!a.isValidAction(gc_)) {
+                    invalid(action_index);
+                }
+                a.execute(gc_);
+                sync_battle_state();
+                shop_open_ = false;
+                return;
+            }
+
             if (kGenericChooseOffset <= action_index && action_index < (kGenericChooseOffset + kMaxGenericChoices)) {
                 const int choice = action_index - kGenericChooseOffset;
                 if (choice != 0) {
@@ -1143,6 +1158,19 @@ public:
             }
 
             if (action_index == kGenericProceedIndex || action_index == kGenericCancelIndex) {
+                const sts::search::GameAction a(sts::search::GameAction::RewardsActionType::SKIP);
+                if (!a.isValidAction(gc_)) {
+                    invalid(action_index);
+                }
+                a.execute(gc_);
+                sync_battle_state();
+                shop_open_ = false;
+                return;
+            }
+
+            // Trajectory compatibility: some recordings use the legacy MAP choose(0)
+            // index to leave the shop.
+            if (action_index == kMapOffset) {
                 const sts::search::GameAction a(sts::search::GameAction::RewardsActionType::SKIP);
                 if (!a.isValidAction(gc_)) {
                     invalid(action_index);
@@ -1198,6 +1226,7 @@ public:
 
             invalid(action_index);
         }
+
 
         invalid(action_index);
     }
@@ -1661,7 +1690,7 @@ private:
         }
         if (gc_.screenState == sts::ScreenState::SHOP_ROOM) {
             cmds.append("choose");
-            cmds.append("leave");
+            cmds.append("proceed");
         }
         if (gc_.screenState == sts::ScreenState::REST_ROOM) {
             if (campfire_proceed_pending_) {
