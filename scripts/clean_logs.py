@@ -12,6 +12,7 @@ def _parse_args() -> argparse.Namespace:
     p.add_argument("--days", type=int, default=7)
     p.add_argument("--zip", action="store_true")
     p.add_argument("--output", type=str, default="")
+    p.add_argument("--purge-smoke", action="store_true")
     return p.parse_args()
 
 
@@ -20,6 +21,15 @@ def _iter_targets(logs_dir: Path):
         d = logs_dir / rel
         if d.exists():
             yield d
+
+
+def _iter_smoke_files(logs_dir: Path):
+    base = logs_dir / "smoke_test.jsonl"
+    if base.exists():
+        yield base
+    for p in logs_dir.glob("smoke_test.jsonl.*"):
+        if p.is_file():
+            yield p
 
 
 def main() -> int:
@@ -41,6 +51,9 @@ def main() -> int:
                     files.append(p)
             except OSError:
                 continue
+
+    if args.purge_smoke:
+        files.extend(list(_iter_smoke_files(logs_dir)))
 
     if not files:
         print("no matching log files")
