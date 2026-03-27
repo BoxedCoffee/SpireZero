@@ -683,6 +683,21 @@ def main() -> int:
                         step_idx += 1
                         continue
                     else:
+                        if write_mismatch_artifact:
+                            report_path = _write_mismatch_artifact(
+                                run_idx=run_idx,
+                                step_idx=step_idx,
+                                payload={
+                                    "action_index": action_index,
+                                    "applied_action_index": action_to_apply,
+                                    "error": str(e),
+                                    "expected_next_hash": expected_next_hash,
+                                    "actual_next_hash": cur_hash,
+                                    "expected_next_obs_v1": expected_next_obs,
+                                    "actual_next_obs_v1": obs,
+                                },
+                            )
+                            sys.stderr.write(f"wrote mismatch report: {report_path}\n")
                         raise RuntimeError(
                             f"sim.step failed run={run_idx} step={step_idx} action={action_index} applied={action_to_apply}: {e}"
                         ) from e

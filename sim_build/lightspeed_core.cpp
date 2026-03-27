@@ -621,8 +621,17 @@ public:
                     if (chosen_idx >= selectable_size) {
                         chosen_idx = selectable_size - 1;
                     }
-                    // Trajectory compatibility: some recordings treat CHOOSE as an immediate
-                    // confirm (no separate PROCEED). Execute the selection right away.
+                    // Pending selection buffer parity: first CHOOSE highlights only;
+                    // PROCEED/CONFIRM executes.
+                    if (!battle_card_confirm_up_) {
+                        battle_card_selected_idx_ = chosen_idx;
+                        battle_card_confirm_up_ = true;
+                        sync_battle_state();
+                        return;
+                    }
+
+                    // Trajectory compatibility: some recordings resolve WARCRY by clicking
+                    // a second card index instead of sending PROCEED.
                     bc_->chooseWarcryCard(chosen_idx);
                     bc_->inputState = sts::InputState::EXECUTING_ACTIONS;
                     battle_card_selected_idx_ = -1;
@@ -770,6 +779,14 @@ public:
             // act, treat these as a no-op rather than an invalid action.
             if (bc_->inputState == sts::InputState::PLAYER_NORMAL &&
                 (kMapOffset <= action_index && action_index < (kMapOffset + kMaxMapNodes))) {
+                sync_battle_state();
+                return;
+            }
+
+            // Trajectory compatibility: some recordings emit generic CHOOSE indices as
+            // no-op clicks even when no selection UI is open.
+            if (bc_->inputState == sts::InputState::PLAYER_NORMAL &&
+                (kGenericChooseOffset <= action_index && action_index < (kGenericChooseOffset + kMaxGenericChoices))) {
                 sync_battle_state();
                 return;
             }
