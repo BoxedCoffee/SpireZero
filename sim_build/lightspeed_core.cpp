@@ -1475,6 +1475,39 @@ public:
         return sts::serialize_combat_state_json(gc_, *bc_);
     }
 
+    py::bytes save_state_to_bytes() {
+        sync_battle_state();
+        if (gc_.screenState != sts::ScreenState::BATTLE || !bc_) {
+            throw std::runtime_error("not in battle");
+        }
+
+        nlohmann::json snapshot;
+        snapshot["bridge_version"] = 1;
+        snapshot["combat_snapshot_json"] = sts::serialize_combat_state_json(gc_, *bc_);
+
+        nlohmann::json bridge;
+        bridge["card_reward_open"] = card_reward_open_;
+        bridge["card_reward_group_idx"] = card_reward_group_idx_;
+        bridge["shop_open"] = shop_open_;
+        bridge["shop_initialized"] = shop_initialized_;
+        bridge["shop_card_rng_offset"] = shop_card_rng_offset_;
+        bridge["shop_card_rng_advance"] = shop_card_rng_advance_;
+        bridge["neow_talk_pending"] = neow_talk_pending_;
+        bridge["neow_leave_pending"] = neow_leave_pending_;
+        bridge["event_leave_pending"] = event_leave_pending_;
+        bridge["neows_blessing_active"] = neows_blessing_active_;
+        bridge["neow_lament_remaining"] = neow_lament_remaining_;
+        bridge["grid_confirm_up"] = grid_confirm_up_;
+        bridge["grid_selected_idx"] = grid_selected_idx_;
+        bridge["grid_from_rest"] = grid_from_rest_;
+        bridge["campfire_proceed_pending"] = campfire_proceed_pending_;
+        bridge["battle_card_selected_idx"] = battle_card_selected_idx_;
+        bridge["battle_card_confirm_up"] = battle_card_confirm_up_;
+        snapshot["bridge"] = bridge;
+
+        return py::bytes(snapshot.dump());
+    }
+
     void load_combat_state(const std::string& snapshot_json) {
         const auto snapshot = nlohmann::json::parse(snapshot_json);
         const auto& gcj = snapshot.at("gc");
@@ -1502,6 +1535,38 @@ public:
         grid_selected_idx_ = -1;
         grid_from_rest_ = false;
         campfire_proceed_pending_ = false;
+    }
+
+    void load_state_from_bytes(const py::bytes& snapshot_bytes) {
+        const std::string payload = snapshot_bytes;
+        const auto wrapper = nlohmann::json::parse(payload);
+
+        const auto combat_snapshot_json = wrapper.at("combat_snapshot_json").get<std::string>();
+        load_combat_state(combat_snapshot_json);
+
+        const auto bridge_it = wrapper.find("bridge");
+        if (bridge_it == wrapper.end() || !bridge_it->is_object()) {
+            return;
+        }
+        const auto& bridge = *bridge_it;
+
+        card_reward_open_ = bridge.value("card_reward_open", false);
+        card_reward_group_idx_ = bridge.value("card_reward_group_idx", -1);
+        shop_open_ = bridge.value("shop_open", false);
+        shop_initialized_ = bridge.value("shop_initialized", false);
+        shop_card_rng_offset_ = bridge.value("shop_card_rng_offset", 0);
+        shop_card_rng_advance_ = bridge.value("shop_card_rng_advance", 0);
+        neow_talk_pending_ = bridge.value("neow_talk_pending", false);
+        neow_leave_pending_ = bridge.value("neow_leave_pending", false);
+        event_leave_pending_ = bridge.value("event_leave_pending", false);
+        neows_blessing_active_ = bridge.value("neows_blessing_active", false);
+        neow_lament_remaining_ = bridge.value("neow_lament_remaining", 0);
+        grid_confirm_up_ = bridge.value("grid_confirm_up", false);
+        grid_selected_idx_ = bridge.value("grid_selected_idx", -1);
+        grid_from_rest_ = bridge.value("grid_from_rest", false);
+        campfire_proceed_pending_ = bridge.value("campfire_proceed_pending", false);
+        battle_card_selected_idx_ = bridge.value("battle_card_selected_idx", -1);
+        battle_card_confirm_up_ = bridge.value("battle_card_confirm_up", false);
     }
 
 private:
@@ -2470,7 +2535,9 @@ PYBIND11_MODULE(lightspeed_core, m) {
         .def("override_card_reward", &Simulator::override_card_reward, py::arg("card_ids"))
         .def("set_card_blizz_randomizer", &Simulator::set_card_blizz_randomizer, py::arg("value"))
         .def("serialize_combat_state", &Simulator::serialize_combat_state)
-        .def("load_combat_state", &Simulator::load_combat_state, py::arg("snapshot_json"));
+        .def("load_combat_state", &Simulator::load_combat_state, py::arg("snapshot_json"))
+        .def("save_state_to_bytes", &Simulator::save_state_to_bytes)
+        .def("load_state_from_bytes", &Simulator::load_state_from_bytes, py::arg("snapshot_bytes"));
 
     py::class_<SimulatorGroup>(m, "SimulatorGroup")
         .def(
