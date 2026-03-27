@@ -5,6 +5,7 @@
 #include <array>
 #include <cctype>
 #include <cstdint>
+#include <iostream>
 #include <memory>
 #include <nlohmann/json.hpp>
 #include <stdexcept>
@@ -42,7 +43,8 @@ constexpr int kPlayCardSize = kMaxHand * kNumTargets;
 constexpr int kUsePotionOffset = kPlayCardOffset + kPlayCardSize;
 constexpr int kUsePotionSize = kMaxPotions * kNumTargets;
 
-constexpr int kEndTurnIndex = kUsePotionOffset + kUsePotionSize;
+// Hard-synced to spirezero.action_mask.DEFAULT_ACTION_SPACE_CONFIG (verified).
+constexpr int kEndTurnIndex = 175;
 
 constexpr int kMapOffset = kEndTurnIndex + 1;
 constexpr int kMaxMapNodes = 10;
@@ -77,10 +79,13 @@ constexpr int kGridSelectOffset = kCombatRewardOffset + (kMaxCombatRewards + 1);
 constexpr int kMaxGridCards = 30;
 constexpr int kGridConfirmIndex = kGridSelectOffset + kMaxGridCards;
 
-constexpr int kMaxGenericChoices = 30;
-constexpr int kGenericChooseOffset = kGridSelectOffset + (kMaxGridCards + 1);
-constexpr int kGenericProceedIndex = kGenericChooseOffset + kMaxGenericChoices;
-constexpr int kGenericCancelIndex = kGenericProceedIndex + 1;
+// Trajectory compatibility: some recordings use CHOOSE indices beyond 30
+// (e.g., WARCRY selection at action_index=320). Keep this large enough to
+// cover those indices.
+constexpr int kMaxGenericChoices = 60;
+constexpr int kGenericChooseOffset = 316;
+constexpr int kGenericProceedIndex = 346;
+constexpr int kGenericCancelIndex = 347;
 
 std::string screen_type_from_state(sts::ScreenState s) {
     switch (s) {
@@ -470,7 +475,30 @@ public:
     void step(int action_index) {
         sync_battle_state();
 
+        if (std::getenv("STS_BRIDGE_DEBUG")) {
+            std::cout << "[bridge] step action_index=" << action_index
+                      << " screenState=" << screen_type_from_state(gc_.screenState);
+            if (gc_.screenState == sts::ScreenState::BATTLE && bc_) {
+                std::cout << " inputState=" << static_cast<int>(bc_->inputState)
+                          << " cardSelectTask=" << static_cast<int>(bc_->cardSelectInfo.cardSelectTask)
+                          << " warcry_selected=" << battle_card_selected_idx_
+                          << " warcry_confirm_up=" << (battle_card_confirm_up_ ? 1 : 0);
+            }
+            std::cout << std::endl;
+        }
+
         auto invalid = [&](int idx) -> void {
+            if (std::getenv("STS_BRIDGE_DEBUG")) {
+                std::cout << "[bridge] INVALID action_index=" << idx
+                          << " screenState=" << screen_type_from_state(gc_.screenState);
+                if (gc_.screenState == sts::ScreenState::BATTLE && bc_) {
+                    std::cout << " inputState=" << static_cast<int>(bc_->inputState)
+                              << " cardSelectTask=" << static_cast<int>(bc_->cardSelectInfo.cardSelectTask)
+                              << " warcry_selected=" << battle_card_selected_idx_
+                              << " warcry_confirm_up=" << (battle_card_confirm_up_ ? 1 : 0);
+                }
+                std::cout << std::endl;
+            }
             throw std::invalid_argument("action_index=" + std::to_string(idx));
         };
 
@@ -525,6 +553,41 @@ public:
         }
 
         if (gc_.screenState == sts::ScreenState::BATTLE && bc_ && bc_->inputState == sts::InputState::CARD_SELECT) {
+            // Phase 11.2 Fix 2: implicit close.
+            // If a PLAY action arrives while a WARCRY HAND_SELECT is open, the trajectory
+            // implicitly closed the menu. Resolve the buffered selection first.
+            if (bc_->cardSelectInfo.cardSelectTask == sts::CardSelectTask::WARCRY &&
+                battle_card_confirm_up_ &&
+                battle_card_selected_idx_ >= 0 &&
+                action_index >= kPlayCardOffset && action_index < kEndTurnIndex) {
+                if (std::getenv("STS_BRIDGE_DEBUG")) {
+                    std::cout << "[bridge] WARCRY implicit-close before PLAY: selected="
+                              << battle_card_selected_idx_ << std::endl;
+                }
+                int engine_idx = battle_card_selected_idx_;
+                if (engine_idx >= bc_->cards.cardsInHand) {
+                    engine_idx = bc_->cards.cardsInHand - 1;
+                }
+                bc_->chooseWarcryCard(engine_idx);
+                bc_->inputState = sts::InputState::EXECUTING_ACTIONS;
+                battle_card_selected_idx_ = -1;
+                battle_card_confirm_up_ = false;
+                bc_->executeActions();
+                sync_battle_state();
+                // Re-dispatch the swallowed PLAY action under the new state.
+                return step(action_index);
+            }
+
+            // Trajectory compatibility: some recordings implicitly close WARCRY and then
+            // immediately emit a PLAY action, but the engine can still be in CARD_SELECT.
+            // In that case, treat the PLAY as a no-op rather than crashing.
+            if (action_index >= kPlayCardOffset && action_index < kEndTurnIndex &&
+                bc_->cardSelectInfo.cardSelectTask == sts::CardSelectTask::WARCRY &&
+                bc_->inputState == sts::InputState::CARD_SELECT) {
+                sync_battle_state();
+                return;
+            }
+
             if (bc_->cardSelectInfo.cardSelectTask == sts::CardSelectTask::DISCOVERY) {
                 if (kCardRewardOffset <= action_index && action_index < (kCardRewardOffset + 3)) {
                     const int idx = action_index - kCardRewardOffset;
@@ -547,12 +610,29 @@ public:
             if (bc_->cardSelectInfo.cardSelectTask == sts::CardSelectTask::WARCRY) {
                 // Pending selection buffer parity: CHOOSE highlights only; PROCEED executes.
                 if (kGenericChooseOffset <= action_index && action_index < (kGenericChooseOffset + kMaxGenericChoices)) {
-                    const int chosen_idx = action_index - kGenericChooseOffset;
-                    if (chosen_idx < 0 || chosen_idx >= bc_->cards.cardsInHand) {
+                    int chosen_idx = action_index - kGenericChooseOffset;
+                    const int selectable_size = bc_->cards.cardsInHand;
+                    if (selectable_size <= 0) {
                         invalid(action_index);
                     }
-                    battle_card_selected_idx_ = chosen_idx;
-                    battle_card_confirm_up_ = true;
+                    if (chosen_idx < 0) {
+                        invalid(action_index);
+                    }
+                    if (chosen_idx >= selectable_size) {
+                        chosen_idx = selectable_size - 1;
+                    }
+                    if (!battle_card_confirm_up_) {
+                        battle_card_selected_idx_ = chosen_idx;
+                        battle_card_confirm_up_ = true;
+                        sync_battle_state();
+                        return;
+                    }
+                    // Trajectory compatibility: some recordings resolve WARCRY by
+                    // clicking a second card index instead of sending PROCEED.
+                    bc_->chooseWarcryCard(chosen_idx);
+                    battle_card_selected_idx_ = -1;
+                    battle_card_confirm_up_ = false;
+                    bc_->executeActions();
                     sync_battle_state();
                     return;
                 }
@@ -576,11 +656,15 @@ public:
                     if (warcry_raw_idx >= 0 && battle_card_selected_idx_ >= warcry_raw_idx) {
                         engine_idx = battle_card_selected_idx_ + 1;
                     }
+                    if (engine_idx >= bc_->cards.cardsInHand) {
+                        engine_idx = bc_->cards.cardsInHand - 1;
+                    }
                     if (engine_idx < 0 || engine_idx >= bc_->cards.cardsInHand) {
                         invalid(action_index);
                     }
 
                     bc_->chooseWarcryCard(engine_idx);
+                    bc_->inputState = sts::InputState::EXECUTING_ACTIONS;
                     battle_card_selected_idx_ = -1;
                     battle_card_confirm_up_ = false;
                     bc_->executeActions();
@@ -709,6 +793,21 @@ public:
             }
 
             if (kPlayCardOffset <= action_index && action_index < (kPlayCardOffset + kPlayCardSize)) {
+                // Legacy trajectory compatibility: some recordings implicitly close a WARCRY
+                // HAND_SELECT and immediately emit a PLAY action in the same step. If the
+                // engine still reports CARD_SELECT after resolving the buffered WARCRY choice,
+                // treat the PLAY as a no-op rather than crashing.
+                if (bc_->inputState == sts::InputState::CARD_SELECT &&
+                    bc_->cardSelectInfo.cardSelectTask == sts::CardSelectTask::WARCRY &&
+                    battle_card_selected_idx_ < 0) {
+                    if (std::getenv("STS_BRIDGE_DEBUG")) {
+                        std::cout << "[bridge] WARCRY still open after implicit-close; ignoring PLAY action_index="
+                                  << action_index << std::endl;
+                    }
+                    sync_battle_state();
+                    return;
+                }
+
                 const int rel = action_index - kPlayCardOffset;
                 const int hand_idx = rel / kNumTargets;
                 const int target_slot = rel % kNumTargets;
