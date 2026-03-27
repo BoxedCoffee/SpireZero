@@ -33,6 +33,8 @@ class CommModController:
         stdin: TextIO | None = None,
         stdout: TextIO | None = None,
         log_path: str | Path | None = None,
+        log_max_bytes: int = 10 * 1024 * 1024,
+        log_backups: int = 3,
         stall_repeat_threshold: int = 8,
     ) -> None:
         self._cfg = cfg
@@ -44,10 +46,72 @@ class CommModController:
         self._log_path = Path(log_path)
         self._log_path.parent.mkdir(parents=True, exist_ok=True)
 
+        self._log_max_bytes = int(log_max_bytes)
+        self._log_backups = int(log_backups)
+        self._log_fh: Any | None = None
+        self._log_bytes = 0
+        self._open_log()
+
         self._stall_repeat_threshold = stall_repeat_threshold
 
         self._cards_played_tracker = CardsPlayedTracker()
         self._last_action_was_play = False
+
+    def __del__(self) -> None:
+        try:
+            self._close_log()
+        except Exception:
+            pass
+
+    def _close_log(self) -> None:
+        fh = self._log_fh
+        self._log_fh = None
+        if fh is not None:
+            fh.close()
+
+    def _rotate_log_files(self) -> None:
+        self._close_log()
+
+        if self._log_backups <= 0:
+            if self._log_path.exists():
+                self._log_path.unlink()
+            return
+
+        base = str(self._log_path)
+        for i in range(self._log_backups, 0, -1):
+            src = f"{base}.{i}"
+            dst = f"{base}.{i + 1}"
+            if i == self._log_backups:
+                if Path(src).exists():
+                    Path(src).unlink()
+            else:
+                if Path(src).exists():
+                    Path(src).replace(dst)
+
+        if self._log_path.exists():
+            self._log_path.replace(f"{base}.1")
+
+    def _open_log(self) -> None:
+        if self._log_max_bytes > 0 and self._log_path.exists():
+            try:
+                if self._log_path.stat().st_size >= self._log_max_bytes:
+                    self._rotate_log_files()
+            except OSError:
+                pass
+
+        self._log_fh = self._log_path.open("ab")
+        try:
+            self._log_bytes = int(self._log_fh.tell())
+        except Exception:
+            self._log_bytes = 0
+
+    def _ensure_log_capacity(self, incoming: int) -> None:
+        if self._log_max_bytes <= 0:
+            return
+        if (self._log_bytes + incoming) < self._log_max_bytes:
+            return
+        self._rotate_log_files()
+        self._open_log()
 
     def prepare_obs_v1(self, message: JsonDict) -> JsonDict | None:
         if not bool(message.get("in_game", False)):
@@ -517,9 +581,15 @@ class CommModController:
         return None
 
     def _log(self, record: JsonDict) -> None:
-        with self._log_path.open("ab") as f:
-            f.write(json.dumps(record, separators=(",", ":")).encode("utf-8"))
-            f.write(b"\n")
+        raw = json.dumps(record, separators=(",", ":")).encode("utf-8")
+        if self._log_fh is None:
+            self._open_log()
+        self._ensure_log_capacity(len(raw) + 1)
+        if self._log_fh is None:
+            return
+        self._log_fh.write(raw)
+        self._log_fh.write(b"\n")
+        self._log_bytes += len(raw) + 1
 
 
 async def _main_with_steps(steps: int) -> None:
