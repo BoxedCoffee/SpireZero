@@ -621,21 +621,24 @@ public:
                     if (chosen_idx >= selectable_size) {
                         chosen_idx = selectable_size - 1;
                     }
-                    if (!battle_card_confirm_up_) {
-                        battle_card_selected_idx_ = chosen_idx;
-                        battle_card_confirm_up_ = true;
-                        sync_battle_state();
-                        return;
-                    }
-                    // Trajectory compatibility: some recordings resolve WARCRY by
-                    // clicking a second card index instead of sending PROCEED.
+                    // Trajectory compatibility: some recordings treat CHOOSE as an immediate
+                    // confirm (no separate PROCEED). Execute the selection right away.
                     bc_->chooseWarcryCard(chosen_idx);
+                    bc_->inputState = sts::InputState::EXECUTING_ACTIONS;
                     battle_card_selected_idx_ = -1;
                     battle_card_confirm_up_ = false;
                     bc_->executeActions();
                     sync_battle_state();
                     return;
                 }
+                if (action_index == kEndTurnIndex) {
+                    // Trajectory compatibility: some recordings emit END_TURN as a generic
+                    // click/wait while a WARCRY selection is open. Do not treat this as a
+                    // confirm; keep the selection pending.
+                    sync_battle_state();
+                    return;
+                }
+
                 if (action_index == kGenericProceedIndex) {
                     if (!battle_card_confirm_up_ || battle_card_selected_idx_ < 0 || battle_card_selected_idx_ >= bc_->cards.cardsInHand) {
                         invalid(action_index);
