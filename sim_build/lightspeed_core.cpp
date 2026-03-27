@@ -544,6 +544,57 @@ public:
                 }
                 invalid(action_index);
             }
+            if (bc_->cardSelectInfo.cardSelectTask == sts::CardSelectTask::WARCRY) {
+                // Pending selection buffer parity: CHOOSE highlights only; PROCEED executes.
+                if (kGenericChooseOffset <= action_index && action_index < (kGenericChooseOffset + kMaxGenericChoices)) {
+                    const int chosen_idx = action_index - kGenericChooseOffset;
+                    if (chosen_idx < 0 || chosen_idx >= bc_->cards.cardsInHand) {
+                        invalid(action_index);
+                    }
+                    battle_card_selected_idx_ = chosen_idx;
+                    battle_card_confirm_up_ = true;
+                    sync_battle_state();
+                    return;
+                }
+                if (action_index == kGenericProceedIndex) {
+                    if (!battle_card_confirm_up_ || battle_card_selected_idx_ < 0 || battle_card_selected_idx_ >= bc_->cards.cardsInHand) {
+                        invalid(action_index);
+                    }
+
+                    // Limbo index shift parity: Java removes Warcry from the hand into limbo
+                    // before opening HAND_SELECT. If the engine still has Warcry in hand,
+                    // the UI indices are shifted by -1 for cards to the right of Warcry.
+                    int warcry_raw_idx = -1;
+                    for (int i = 0; i < bc_->cards.cardsInHand; ++i) {
+                        if (sts::getCardStringId(bc_->cards.hand[i].getId()) == "Warcry") {
+                            warcry_raw_idx = i;
+                            break;
+                        }
+                    }
+
+                    int engine_idx = battle_card_selected_idx_;
+                    if (warcry_raw_idx >= 0 && battle_card_selected_idx_ >= warcry_raw_idx) {
+                        engine_idx = battle_card_selected_idx_ + 1;
+                    }
+                    if (engine_idx < 0 || engine_idx >= bc_->cards.cardsInHand) {
+                        invalid(action_index);
+                    }
+
+                    bc_->chooseWarcryCard(engine_idx);
+                    battle_card_selected_idx_ = -1;
+                    battle_card_confirm_up_ = false;
+                    bc_->executeActions();
+                    sync_battle_state();
+                    return;
+                }
+                if (action_index == kGenericCancelIndex) {
+                    battle_card_selected_idx_ = -1;
+                    battle_card_confirm_up_ = false;
+                    sync_battle_state();
+                    return;
+                }
+                invalid(action_index);
+            }
             if (kGenericChooseOffset <= action_index && action_index < (kGenericChooseOffset + kMaxGenericChoices)) {
                 const int idx = action_index - kGenericChooseOffset;
 
@@ -627,6 +678,36 @@ public:
                 invalid(action_index);
             }
 
+            // Trajectory compatibility: some recordings emit MAP-offset indices as a
+            // generic "wait/click" placeholder during combat. If the player can already
+            // act, treat these as a no-op rather than an invalid action.
+            if (bc_->inputState == sts::InputState::PLAYER_NORMAL &&
+                (kMapOffset <= action_index && action_index < (kMapOffset + kMaxMapNodes))) {
+                sync_battle_state();
+                return;
+            }
+
+            // Trajectory compatibility: some recordings emit a "wait/click" action index
+            // during start-of-combat EXECUTING_ACTIONS. In our action space, those indices
+            // can overlap with MAP choices (kMapOffset + i). When the player cannot act yet,
+            // treat these as no-op waits rather than invalid actions.
+            if (bc_->inputState == sts::InputState::EXECUTING_ACTIONS &&
+                (action_index == kEndTurnIndex ||
+                 (kMapOffset <= action_index && action_index < (kMapOffset + kMaxMapNodes)))) {
+                // Advance minimally: execute at most one queued item per trajectory step.
+                // This keeps us in lockstep with recordings that include explicit wait/click
+                // steps during start-of-combat resolution.
+                if (!bc_->actionQueue.isEmpty()) {
+                    auto a = std::move(bc_->actionQueue.popFront());
+                    a(*bc_);
+                } else if (!bc_->cardQueue.isEmpty()) {
+                    auto item = bc_->cardQueue.popFront();
+                    bc_->playCardQueueItem(item);
+                }
+                sync_battle_state();
+                return;
+            }
+
             if (kPlayCardOffset <= action_index && action_index < (kPlayCardOffset + kPlayCardSize)) {
                 const int rel = action_index - kPlayCardOffset;
                 const int hand_idx = rel / kNumTargets;
@@ -671,6 +752,15 @@ public:
         }
 
         if (gc_.screenState == sts::ScreenState::MAP_SCREEN) {
+            // Trajectory compatibility: some recordings can emit MAP choose actions
+            // while Neow is still pending (e.g., between Neow talk/leave steps). In
+            // that case, do not actually advance the map/room yet.
+            if (gc_.curEvent == sts::Event::NEOW && (neow_talk_pending_ || neow_leave_pending_)) {
+                if (kMapOffset <= action_index && action_index < (kMapOffset + kMaxMapNodes)) {
+                    sync_battle_state();
+                    return;
+                }
+            }
             if (!(kMapOffset <= action_index && action_index < (kMapOffset + kMaxMapNodes))) {
                 invalid(action_index);
             }
@@ -1241,6 +1331,9 @@ private:
     bool grid_from_rest_ = false;
     bool campfire_proceed_pending_ = false;
 
+    int battle_card_selected_idx_ = -1;
+    bool battle_card_confirm_up_ = false;
+
     void sync_battle_state() {
         if (bc_ && bc_->outcome == sts::Outcome::PLAYER_LOSS) {
             return;
@@ -1262,6 +1355,11 @@ private:
             }
         } else {
             bc_.reset();
+        }
+
+        if (!(gc_.screenState == sts::ScreenState::BATTLE && bc_ && bc_->inputState == sts::InputState::CARD_SELECT)) {
+            battle_card_selected_idx_ = -1;
+            battle_card_confirm_up_ = false;
         }
 
         if (gc_.screenState != sts::ScreenState::CARD_SELECT) {
@@ -1425,8 +1523,14 @@ private:
             cmds.append("proceed");
         }
         if (gc_.screenState == sts::ScreenState::BATTLE) {
-            cmds.append("play");
-            cmds.append("end");
+            if (bc_ && bc_->inputState == sts::InputState::EXECUTING_ACTIONS) {
+                cmds.append("key");
+                cmds.append("click");
+                cmds.append("wait");
+            } else {
+                cmds.append("play");
+                cmds.append("end");
+            }
         }
         if (gc_.screenState == sts::ScreenState::CARD_SELECT) {
             cmds.append("choose");
@@ -1437,6 +1541,11 @@ private:
                 cmds.append("cancel");
             }
             if (grid_confirm_up_) {
+                cmds.append("confirm");
+            }
+        }
+        if (gc_.screenState == sts::ScreenState::BATTLE && bc_ && bc_->inputState == sts::InputState::CARD_SELECT) {
+            if (bc_->cardSelectInfo.cardSelectTask == sts::CardSelectTask::WARCRY && battle_card_confirm_up_) {
                 cmds.append("confirm");
             }
         }
@@ -1533,6 +1642,38 @@ private:
             return hand;
         }
 
+        // Parity: during WARCRY selection, CommunicationMod's combat_state.hand
+        // reflects the raw hand order, but when a card is highlighted it is removed
+        // from the visible list.
+        if (bc.inputState == sts::InputState::CARD_SELECT && bc.cardSelectInfo.cardSelectTask == sts::CardSelectTask::WARCRY && battle_card_confirm_up_) {
+            // Limbo index shift parity: Java removes Warcry from the hand into limbo
+            // before opening HAND_SELECT. If the engine still has Warcry in hand,
+            // the UI indices are shifted by -1 for cards to the right of Warcry.
+            int warcry_raw_idx = -1;
+            for (int i = 0; i < bc.cards.cardsInHand; ++i) {
+                if (sts::getCardStringId(bc.cards.hand[i].getId()) == "Warcry") {
+                    warcry_raw_idx = i;
+                    break;
+                }
+            }
+
+            int selected_raw_idx = battle_card_selected_idx_;
+            if (warcry_raw_idx >= 0 && battle_card_selected_idx_ >= warcry_raw_idx) {
+                selected_raw_idx = battle_card_selected_idx_ + 1;
+            }
+
+            for (int i = 0; i < bc.cards.cardsInHand; ++i) {
+                if (i == warcry_raw_idx) {
+                    continue;
+                }
+                if (i == selected_raw_idx) {
+                    continue;
+                }
+                hand.append(card_to_dict(bc.cards.hand[i], &bc));
+            }
+            return hand;
+        }
+
         for (int i = 0; i < bc.cards.cardsInHand; ++i) {
             hand.append(card_to_dict(bc.cards.hand[i], &bc));
         }
@@ -1565,7 +1706,17 @@ private:
             }
         }
         ss["hand"] = hand;
-        ss["selected"] = py::list();
+        py::list selected;
+        if (bc.cardSelectInfo.cardSelectTask == sts::CardSelectTask::WARCRY && battle_card_selected_idx_ >= 0 && battle_card_selected_idx_ < bc.cards.cardsInHand) {
+            py::dict c;
+            c["id"] = sts::getCardStringId(bc.cards.hand[battle_card_selected_idx_].getId());
+            c["upgrades"] = static_cast<int>(bc.cards.hand[battle_card_selected_idx_].isUpgraded());
+            selected.append(c);
+        }
+        ss["selected"] = selected;
+        if (bc.cardSelectInfo.cardSelectTask == sts::CardSelectTask::WARCRY) {
+            ss["confirm_up"] = battle_card_confirm_up_;
+        }
         return ss;
     }
 
