@@ -13,7 +13,7 @@ from spirezero.self_play import MCTSConfig, play_episode
 
 def main() -> None:
     env = LightspeedSimEnv()
-    traj = play_episode(env, MCTSConfig(num_simulations=25, max_steps=5, sample_actions=True, seed=123), None)
+    traj, _ = play_episode(env, MCTSConfig(num_simulations=25, max_steps=5, sample_actions=True, seed=123), None)
 
     assert len(traj) == 5
 

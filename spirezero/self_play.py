@@ -74,7 +74,7 @@ def play_episode(
     network: Any | None,
     *,
     trace: list[str] | None = None,
-) -> list[Transition]:
+) -> tuple[list[Transition], dict[str, float]]:
     rng = random.Random(int(mcts_config.seed))
     env.reset_tensor_v1(seed=int(mcts_config.seed), character_class="ironclad", ascension=0)
 
@@ -297,4 +297,16 @@ def play_episode(
             episode[i].reward = float(g)
             g_next = float(g)
 
-    return episode
+    st = str(obs.get("screen_type", "")).upper()
+    floor = float(int(obs.get("floor") or 0))
+    steps = float(len(episode))
+    mcts_steps = float(sum(1 for t in episode if t.search_type == "mcts"))
+    victory = 1.0 if st in {"VICTORY", "COMPLETE"} else 0.0
+    metrics = {
+        "floor": floor,
+        "steps": steps,
+        "mcts_steps": mcts_steps,
+        "victory": float(victory),
+    }
+
+    return episode, metrics

@@ -15,7 +15,7 @@ def main() -> None:
 
     env = LightspeedSimEnv()
     trace: list[str] = []
-    episode = play_episode(
+    episode, _ = play_episode(
         env,
         MCTSConfig(num_simulations=5, max_steps=200, sample_actions=True, seed=123),
         None,
@@ -35,4 +35,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-

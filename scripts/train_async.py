@@ -50,7 +50,7 @@ def main() -> None:
         cfg = MCTSConfig(num_simulations=int(args.num_simulations), sample_actions=True, seed=123)
 
         start = time.perf_counter()
-        episode = play_episode(env, cfg, network)
+        episode, _ = play_episode(env, cfg, network)
         elapsed = time.perf_counter() - start
         steps = len(episode)
         sps = steps / max(elapsed, 1e-9)

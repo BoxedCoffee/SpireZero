@@ -31,7 +31,7 @@ def main() -> None:
 
     batch_size = 8
     while len(buffer) < batch_size:
-        episode = play_episode(
+        episode, _ = play_episode(
             env,
             MCTSConfig(num_simulations=10, max_steps=5, sample_actions=True, seed=123 + len(buffer)),
             network,

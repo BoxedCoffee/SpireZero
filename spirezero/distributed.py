@@ -96,13 +96,13 @@ def actor_worker(
             pass
 
         try:
-            episode = play_episode(env, cfg, local_net)
+            episode, metrics = play_episode(env, cfg, local_net)
         except Exception:
             continue
 
         while not bool(stop_flag.value):
             try:
-                episode_queue.put(episode, timeout=1.0)
+                episode_queue.put((episode, metrics), timeout=1.0)
                 break
             except queue.Full:
                 pass
@@ -212,12 +212,27 @@ def learner_worker(
             drain_deadline = time.monotonic() + 0.05
             while time.monotonic() < drain_deadline:
                 try:
-                    episode = episode_queue.get(timeout=0.01)
+                    item = episode_queue.get(timeout=0.01)
                 except queue.Empty:
                     break
+
+                metrics = None
+                episode = item
+                if isinstance(item, tuple) and len(item) == 2:
+                    episode, metrics = item
+
                 buffer.add_episode(episode)
                 transitions_processed += len(episode)
                 drained += 1
+
+                if isinstance(metrics, dict):
+                    steps_i = float(metrics.get("steps", 0.0) or 0.0)
+                    mcts_steps_i = float(metrics.get("mcts_steps", 0.0) or 0.0)
+                    ratio = mcts_steps_i / max(1.0, steps_i)
+                    writer.add_scalar("Gameplay/Max_Floor", float(metrics.get("floor", 0.0) or 0.0), step)
+                    writer.add_scalar("Gameplay/Episode_Steps", steps_i, step)
+                    writer.add_scalar("Gameplay/MCTS_Ratio", float(ratio), step)
+                    writer.add_scalar("Gameplay/Win_Rate", float(metrics.get("victory", 0.0) or 0.0), step)
 
             if len(buffer) < batch_size:
                 if drained == 0:
