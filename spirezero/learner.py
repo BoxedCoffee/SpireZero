@@ -87,7 +87,7 @@ def train_step(*, network: Any, optimizer: Any, batch: Any, device: Any | None =
     denom = w.sum().clamp(min=1.0)
     policy_loss = (per_sample * w).sum() / denom
 
-    loss = value_loss + policy_loss
+    loss = policy_loss + (2.5 * value_loss)
     loss.backward()
     optimizer.step()
 
