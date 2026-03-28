@@ -169,6 +169,12 @@ def learner_worker(
 
     scheduler = make_scheduler(optimizer=optimizer, t_max=cosine_tmax, eta_min=eta_min) if cosine_tmax > 0 else None
 
+    load_scheduler_state = bool(
+        getattr(learner_config, "load_scheduler_state", False) or learner_config.get("load_scheduler_state", False)
+    )
+
+    step = 0
+
     if checkpoint_path:
         import pathlib
 
@@ -183,18 +189,25 @@ def learner_worker(
                         optimizer.load_state_dict(ckpt["optimizer"])
                     except Exception:
                         pass
-                if scheduler is not None and isinstance(ckpt.get("scheduler"), dict):
+                for group in optimizer.param_groups:
+                    group["lr"] = float(lr)
+
+                if load_scheduler_state and scheduler is not None and isinstance(ckpt.get("scheduler"), dict):
                     try:
                         scheduler.load_state_dict(ckpt["scheduler"])
                     except Exception:
                         pass
                 if "version" in ckpt:
                     version_counter.value = int(ckpt["version"])
+                if "step" in ckpt:
+                    try:
+                        step = int(ckpt["step"])
+                    except Exception:
+                        pass
 
             copy_weights_to_shared(model, shared_state)
 
     buffer = ReplayBuffer(max_size=max_size, seed=0)
-    step = 0
     last_publish = -1
     transitions_processed = 0
 
