@@ -95,6 +95,46 @@ class TensorV1Buffers:
         )
 
 
+@dataclass(slots=True)
+class TensorV2Buffers:
+    deck_ids: np.ndarray
+    deck_feats: np.ndarray
+    deck_mask: np.ndarray
+    relic_ids: np.ndarray
+    relic_feats: np.ndarray
+    relic_mask: np.ndarray
+    map_ids: np.ndarray
+    map_feats: np.ndarray
+    map_mask: np.ndarray
+
+    @classmethod
+    def allocate(cls) -> "TensorV2Buffers":
+        return cls(
+            deck_ids=np.zeros((100,), dtype=np.int32),
+            deck_feats=np.zeros((100, 4), dtype=np.float32),
+            deck_mask=np.zeros((100,), dtype=np.bool_),
+            relic_ids=np.zeros((50,), dtype=np.int32),
+            relic_feats=np.zeros((50, 2), dtype=np.float32),
+            relic_mask=np.zeros((50,), dtype=np.bool_),
+            map_ids=np.zeros((15,), dtype=np.int32),
+            map_feats=np.zeros((15, 3), dtype=np.float32),
+            map_mask=np.zeros((15,), dtype=np.bool_),
+        )
+
+    def fill(self, sim: Any) -> None:
+        sim.write_state_v2_into(
+            self.deck_ids,
+            self.deck_feats,
+            self.deck_mask,
+            self.relic_ids,
+            self.relic_feats,
+            self.relic_mask,
+            self.map_ids,
+            self.map_feats,
+            self.map_mask,
+        )
+
+
 def masked_softmax(logits: np.ndarray, mask: np.ndarray) -> np.ndarray:
     if logits.shape != mask.shape:
         raise ValueError("logits/mask shape mismatch")
@@ -131,6 +171,7 @@ class NeuralMCTS:
         self._c_puct = float(c_puct)
         self._rng = rng or random.Random(0)
         self._buffers = TensorV1Buffers.allocate()
+        self._buffers_v2 = TensorV2Buffers.allocate()
 
     def run(self, *, root_state_bytes: bytes, num_simulations: int) -> Node:
         root = Node(state_bytes=root_state_bytes, prior_probability=1.0)
@@ -167,13 +208,22 @@ class NeuralMCTS:
         self._sim.load_state_from_bytes(node.state_bytes)
         obs = self._sim.get_state_dict()
 
-        if not isinstance(obs.get("combat_state"), dict):
+        try:
+            legal_mask = get_legal_action_mask(obs)
+        except Exception:
+            node.state_bytes = b""
             return 0.0
 
-        legal_mask = get_legal_action_mask(obs)
+        if not legal_mask.any():
+            node.state_bytes = b""
+            return 0.0
 
         policy_logits, value = self._infer_policy_value()
-        priors = masked_softmax(policy_logits, legal_mask)
+        try:
+            priors = masked_softmax(policy_logits, legal_mask)
+        except Exception:
+            priors = legal_mask.astype(np.float32)
+            priors = priors / float(priors.sum())
 
         for action in priors.nonzero()[0]:
             a = int(action)
@@ -181,7 +231,10 @@ class NeuralMCTS:
             if p <= 0.0:
                 continue
             self._sim.load_state_from_bytes(node.state_bytes)
-            self._sim.step(a)
+            try:
+                self._sim.step(a)
+            except Exception:
+                continue
             child_bytes: bytes
             try:
                 child_bytes = self._sim.save_state_to_bytes()
@@ -191,21 +244,35 @@ class NeuralMCTS:
 
         if not node.children:
             legal = legal_mask.nonzero()[0]
+            ok_actions: list[int] = []
             for action in legal:
                 a = int(action)
                 self._sim.load_state_from_bytes(node.state_bytes)
-                self._sim.step(a)
+                try:
+                    self._sim.step(a)
+                except Exception:
+                    continue
                 child_bytes: bytes
                 try:
                     child_bytes = self._sim.save_state_to_bytes()
                 except Exception:
                     child_bytes = b""
-                node.children[a] = Node(state_bytes=child_bytes, prior_probability=1.0 / float(len(legal)))
+                ok_actions.append(a)
+                node.children[a] = Node(state_bytes=child_bytes, prior_probability=1.0)
+
+            if not ok_actions:
+                node.state_bytes = b""
+                return 0.0
+
+            uniform = 1.0 / float(len(ok_actions))
+            for a in ok_actions:
+                node.children[a].prior_probability = uniform
 
         return float(value)
 
     def _infer_policy_value(self) -> tuple[np.ndarray, float]:
         self._buffers.fill(self._sim)
+        self._buffers_v2.fill(self._sim)
 
         if self._model is None:
             return np.zeros((ACTION_SPACE_SIZE,), dtype=np.float32), 0.0
@@ -223,6 +290,38 @@ class NeuralMCTS:
         monster_feats = torch.from_numpy(self._buffers.monster_feats).unsqueeze(0)
         monster_mask = torch.from_numpy(self._buffers.monster_mask).unsqueeze(0)
 
+        deck_ids = torch.from_numpy(self._buffers_v2.deck_ids).unsqueeze(0)
+        deck_feats = torch.from_numpy(self._buffers_v2.deck_feats).unsqueeze(0)
+        deck_mask = torch.from_numpy(self._buffers_v2.deck_mask).unsqueeze(0)
+        relic_ids = torch.from_numpy(self._buffers_v2.relic_ids).unsqueeze(0)
+        relic_feats = torch.from_numpy(self._buffers_v2.relic_feats).unsqueeze(0)
+        relic_mask = torch.from_numpy(self._buffers_v2.relic_mask).unsqueeze(0)
+        map_ids = torch.from_numpy(self._buffers_v2.map_ids).unsqueeze(0)
+        map_feats = torch.from_numpy(self._buffers_v2.map_feats).unsqueeze(0)
+        map_mask = torch.from_numpy(self._buffers_v2.map_mask).unsqueeze(0)
+
+        try:
+            model_device = next(self._model.parameters()).device
+        except Exception:
+            model_device = torch.device("cpu")
+
+        global_feats = global_feats.to(model_device)
+        hand_ids = hand_ids.to(model_device)
+        hand_feats = hand_feats.to(model_device)
+        hand_mask = hand_mask.to(model_device)
+        monster_ids = monster_ids.to(model_device)
+        monster_feats = monster_feats.to(model_device)
+        monster_mask = monster_mask.to(model_device)
+        deck_ids = deck_ids.to(model_device)
+        deck_feats = deck_feats.to(model_device)
+        deck_mask = deck_mask.to(model_device)
+        relic_ids = relic_ids.to(model_device)
+        relic_feats = relic_feats.to(model_device)
+        relic_mask = relic_mask.to(model_device)
+        map_ids = map_ids.to(model_device)
+        map_feats = map_feats.to(model_device)
+        map_mask = map_mask.to(model_device)
+
         self._model.eval()
         with torch.no_grad():
             policy_logits_t, value_t = self._model(
@@ -233,6 +332,15 @@ class NeuralMCTS:
                 monster_ids=monster_ids,
                 monster_feats=monster_feats,
                 monster_mask=monster_mask,
+                deck_ids=deck_ids,
+                deck_feats=deck_feats,
+                deck_mask=deck_mask,
+                relic_ids=relic_ids,
+                relic_feats=relic_feats,
+                relic_mask=relic_mask,
+                map_ids=map_ids,
+                map_feats=map_feats,
+                map_mask=map_mask,
             )
 
         policy_logits = policy_logits_t.detach().cpu().numpy().reshape(-1).astype(np.float32)

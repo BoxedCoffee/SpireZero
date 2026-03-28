@@ -44,26 +44,34 @@ def _count_enum_members(header_path: Path, enum_name: str) -> int:
     return count
 
 
-def _infer_max_ids() -> tuple[int, int]:
+def _infer_max_ids() -> tuple[int, int, int, int]:
     repo_root = Path(__file__).resolve().parents[1]
     cards_h = repo_root / "external" / "sts_lightspeed" / "include" / "constants" / "Cards.h"
     monsters_h = repo_root / "external" / "sts_lightspeed" / "include" / "constants" / "MonsterIds.h"
+    relics_h = repo_root / "external" / "sts_lightspeed" / "include" / "constants" / "Relics.h"
+    rooms_h = repo_root / "external" / "sts_lightspeed" / "include" / "constants" / "Rooms.h"
 
     max_card_id = 2048
     max_monster_id = 512
+    max_relic_id = 512
+    max_room_id = 16
 
     try:
         if cards_h.exists():
             max_card_id = max(_count_enum_members(cards_h, "CardId"), 1)
         if monsters_h.exists():
             max_monster_id = max(_count_enum_members(monsters_h, "MonsterId"), 1)
+        if relics_h.exists():
+            max_relic_id = max(_count_enum_members(relics_h, "RelicId"), 1)
+        if rooms_h.exists():
+            max_room_id = max(_count_enum_members(rooms_h, "Room"), 1)
     except Exception:
         pass
 
-    return max_card_id, max_monster_id
+    return max_card_id, max_monster_id, max_relic_id, max_room_id
 
 
-MAX_CARD_ID, MAX_MONSTER_ID = _infer_max_ids()
+MAX_CARD_ID, MAX_MONSTER_ID, MAX_RELIC_ID, MAX_ROOM_ID = _infer_max_ids()
 
 
 class PolicyValueNet(nn.Module):
@@ -96,12 +104,33 @@ class PolicyValueNet(nn.Module):
             batch_first=True,
             activation="gelu",
         )
-        self.hand_encoder = nn.TransformerEncoder(enc_layer, num_layers=num_layers)
-        self.monster_encoder = nn.TransformerEncoder(enc_layer, num_layers=num_layers)
+        self.hand_encoder = nn.TransformerEncoder(enc_layer, num_layers=num_layers, enable_nested_tensor=False)
+        self.monster_encoder = nn.TransformerEncoder(enc_layer, num_layers=num_layers, enable_nested_tensor=False)
+
+        deck_enc_layer = nn.TransformerEncoderLayer(
+            d_model=d_model,
+            nhead=nhead,
+            dim_feedforward=4 * d_model,
+            dropout=0.0,
+            batch_first=True,
+            activation="gelu",
+        )
+        self.deck_id_embed = nn.Embedding(MAX_CARD_ID, id_embed_dim)
+        self.deck_feat_proj = nn.Linear(4, id_embed_dim)
+        self.deck_encoder = nn.TransformerEncoder(deck_enc_layer, num_layers=max(1, num_layers), enable_nested_tensor=False)
+        self.deck_pool_proj = nn.Sequential(nn.Linear(d_model, 128), nn.GELU())
+
+        self.relic_id_embed = nn.Embedding(MAX_RELIC_ID, 64)
+        self.relic_feat_proj = nn.Linear(2, 64)
+        self.relic_mlp = nn.Sequential(nn.Linear(128, 64), nn.GELU())
+
+        self.map_id_embed = nn.Embedding(MAX_ROOM_ID, 32)
+        self.map_feat_proj = nn.Linear(3, 32)
+        self.map_mlp = nn.Sequential(nn.Linear(64, 64), nn.GELU())
 
         self.global_proj = nn.Sequential(nn.Linear(16, global_proj_dim), nn.GELU())
 
-        ctx_dim = d_model + d_model + global_proj_dim
+        ctx_dim = d_model + d_model + global_proj_dim + 128 + 64 + 64
 
         self.policy_head = nn.Sequential(
             nn.Linear(ctx_dim, mlp_hidden),
@@ -126,6 +155,15 @@ class PolicyValueNet(nn.Module):
         monster_ids: torch.Tensor,
         monster_feats: torch.Tensor,
         monster_mask: torch.Tensor,
+        deck_ids: torch.Tensor,
+        deck_feats: torch.Tensor,
+        deck_mask: torch.Tensor,
+        relic_ids: torch.Tensor,
+        relic_feats: torch.Tensor,
+        relic_mask: torch.Tensor,
+        map_ids: torch.Tensor,
+        map_feats: torch.Tensor,
+        map_mask: torch.Tensor,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         global_x = self.global_proj(global_feats)
 
@@ -156,7 +194,44 @@ class PolicyValueNet(nn.Module):
         monster_den = monster_w.sum(dim=1).clamp(min=1.0)
         monster_pool = monster_sum / monster_den
 
-        ctx = torch.cat([hand_pool, monster_pool, global_x], dim=-1)
+        deck_ids_safe = torch.where(
+            deck_mask.to(torch.bool),
+            deck_ids.to(torch.long).clamp(min=0),
+            torch.zeros_like(deck_ids, dtype=torch.long),
+        )
+        deck_x = torch.cat([self.deck_id_embed(deck_ids_safe), self.deck_feat_proj(deck_feats)], dim=-1)
+        deck_pad = ~deck_mask.to(torch.bool)
+        deck_x = self.deck_encoder(deck_x, src_key_padding_mask=deck_pad)
+        deck_w = deck_mask.to(deck_x.dtype).unsqueeze(-1)
+        deck_sum = (deck_x * deck_w).sum(dim=1)
+        deck_den = deck_w.sum(dim=1).clamp(min=1.0)
+        deck_pool = self.deck_pool_proj(deck_sum / deck_den)
+
+        relic_ids_safe = torch.where(
+            relic_mask.to(torch.bool),
+            relic_ids.to(torch.long).clamp(min=0),
+            torch.zeros_like(relic_ids, dtype=torch.long),
+        )
+        relic_x = torch.cat([self.relic_id_embed(relic_ids_safe), self.relic_feat_proj(relic_feats)], dim=-1)
+        relic_x = self.relic_mlp(relic_x)
+        relic_w = relic_mask.to(relic_x.dtype).unsqueeze(-1)
+        relic_sum = (relic_x * relic_w).sum(dim=1)
+        relic_den = relic_w.sum(dim=1).clamp(min=1.0)
+        relic_pool = relic_sum / relic_den
+
+        map_ids_safe = torch.where(
+            map_mask.to(torch.bool),
+            map_ids.to(torch.long).clamp(min=0),
+            torch.zeros_like(map_ids, dtype=torch.long),
+        )
+        map_x = torch.cat([self.map_id_embed(map_ids_safe), self.map_feat_proj(map_feats)], dim=-1)
+        map_x = self.map_mlp(map_x)
+        map_w = map_mask.to(map_x.dtype).unsqueeze(-1)
+        map_sum = (map_x * map_w).sum(dim=1)
+        map_den = map_w.sum(dim=1).clamp(min=1.0)
+        map_pool = map_sum / map_den
+
+        ctx = torch.cat([hand_pool, monster_pool, global_x, deck_pool, relic_pool, map_pool], dim=-1)
 
         policy_logits = self.policy_head(ctx)
         value = self.value_head(ctx)

@@ -1737,6 +1737,225 @@ public:
         }
     }
 
+    void write_state_v2_into(
+        py::array_t<std::int32_t> deck_ids,
+        py::array_t<float> deck_feats,
+        py::array_t<bool> deck_mask,
+        py::array_t<std::int32_t> relic_ids,
+        py::array_t<float> relic_feats,
+        py::array_t<bool> relic_mask,
+        py::array_t<std::int32_t> map_ids,
+        py::array_t<float> map_feats,
+        py::array_t<bool> map_mask
+    ) {
+        sync_battle_state();
+
+        constexpr int kMaxDeck = 100;
+        constexpr int kMaxRelics = 50;
+        constexpr int kMaxMapNodesV2 = 15;
+        constexpr int kDeckF = 4;
+        constexpr int kRelicF = 2;
+        constexpr int kMapF = 3;
+
+        if (deck_ids.ndim() != 1 || deck_ids.shape(0) != kMaxDeck) {
+            throw std::invalid_argument("deck_ids must be int32[100]");
+        }
+        if (deck_feats.ndim() != 2 || deck_feats.shape(0) != kMaxDeck || deck_feats.shape(1) != kDeckF) {
+            throw std::invalid_argument("deck_feats must be float32[100,4]");
+        }
+        if (deck_mask.ndim() != 1 || deck_mask.shape(0) != kMaxDeck) {
+            throw std::invalid_argument("deck_mask must be bool[100]");
+        }
+
+        if (relic_ids.ndim() != 1 || relic_ids.shape(0) != kMaxRelics) {
+            throw std::invalid_argument("relic_ids must be int32[50]");
+        }
+        if (relic_feats.ndim() != 2 || relic_feats.shape(0) != kMaxRelics || relic_feats.shape(1) != kRelicF) {
+            throw std::invalid_argument("relic_feats must be float32[50,2]");
+        }
+        if (relic_mask.ndim() != 1 || relic_mask.shape(0) != kMaxRelics) {
+            throw std::invalid_argument("relic_mask must be bool[50]");
+        }
+
+        if (map_ids.ndim() != 1 || map_ids.shape(0) != kMaxMapNodesV2) {
+            throw std::invalid_argument("map_ids must be int32[15]");
+        }
+        if (map_feats.ndim() != 2 || map_feats.shape(0) != kMaxMapNodesV2 || map_feats.shape(1) != kMapF) {
+            throw std::invalid_argument("map_feats must be float32[15,3]");
+        }
+        if (map_mask.ndim() != 1 || map_mask.shape(0) != kMaxMapNodesV2) {
+            throw std::invalid_argument("map_mask must be bool[15]");
+        }
+
+        auto d_id = deck_ids.mutable_unchecked<1>();
+        auto d_f = deck_feats.mutable_unchecked<2>();
+        auto d_m = deck_mask.mutable_unchecked<1>();
+
+        auto r_id = relic_ids.mutable_unchecked<1>();
+        auto r_f = relic_feats.mutable_unchecked<2>();
+        auto r_m = relic_mask.mutable_unchecked<1>();
+
+        auto m_id = map_ids.mutable_unchecked<1>();
+        auto m_f = map_feats.mutable_unchecked<2>();
+        auto m_m = map_mask.mutable_unchecked<1>();
+
+        for (int i = 0; i < kMaxRelics; ++i) {
+            r_id(i) = -1;
+            r_m(i) = false;
+            for (int j = 0; j < kRelicF; ++j) {
+                r_f(i, j) = 0.0f;
+            }
+        }
+
+        int r_idx = 0;
+        for (const auto& relic : gc_.relics.relics) {
+            if (r_idx >= kMaxRelics) {
+                break;
+            }
+            r_id(r_idx) = static_cast<std::int32_t>(relic.id);
+            r_m(r_idx) = true;
+            r_f(r_idx, 0) = static_cast<float>(relic.data) / 10.0f;
+            r_f(r_idx, 1) = 1.0f;
+            r_idx += 1;
+        }
+
+        for (int i = 0; i < kMaxDeck; ++i) {
+            d_id(i) = -1;
+            d_m(i) = false;
+            for (int j = 0; j < kDeckF; ++j) {
+                d_f(i, j) = 0.0f;
+            }
+        }
+
+        int d_idx = 0;
+        for (const auto& card : gc_.deck.cards) {
+            if (d_idx >= kMaxDeck) {
+                break;
+            }
+
+            d_id(d_idx) = static_cast<std::int32_t>(card.getId());
+            d_m(d_idx) = true;
+
+            const int cost = sts::getEnergyCost(card.getId(), card.isUpgraded());
+            const float cost_norm = std::clamp(static_cast<float>(cost), -1.0f, 3.0f) / 3.0f;
+            const float upgraded = card.isUpgraded() ? 1.0f : 0.0f;
+            const float is_curse = (card.getType() == sts::CardType::CURSE) ? 1.0f : 0.0f;
+            const float card_type_id = static_cast<float>(static_cast<int>(card.getType())) / 5.0f;
+
+            d_f(d_idx, 0) = cost_norm;
+            d_f(d_idx, 1) = upgraded;
+            d_f(d_idx, 2) = is_curse;
+            d_f(d_idx, 3) = card_type_id;
+
+            d_idx += 1;
+        }
+
+        for (int i = 0; i < kMaxMapNodesV2; ++i) {
+            m_id(i) = -1;
+            m_m(i) = false;
+            for (int j = 0; j < kMapF; ++j) {
+                m_f(i, j) = 0.0f;
+            }
+        }
+
+        if (gc_.map) {
+            struct XY {
+                int x;
+                int y;
+            };
+
+            bool seen[15][7]{};
+            std::vector<XY> frontier;
+            std::vector<XY> next;
+
+            if (gc_.curMapNodeY < 0) {
+                for (int x = 0; x < 7; ++x) {
+                    const auto& node = gc_.map->getNode(x, 0);
+                    if (node.edgeCount > 0) {
+                        frontier.push_back({x, 0});
+                    }
+                }
+            } else if (gc_.curMapNodeY >= 0 && gc_.curMapNodeY < 15) {
+                frontier.push_back({gc_.curMapNodeX, gc_.curMapNodeY});
+            }
+
+            int out = 0;
+            for (int depth = 0; depth < 4 && !frontier.empty() && out < kMaxMapNodesV2; ++depth) {
+                std::sort(frontier.begin(), frontier.end(), [](const XY& a, const XY& b) {
+                    if (a.y != b.y) {
+                        return a.y < b.y;
+                    }
+                    return a.x < b.x;
+                });
+
+                for (const auto& xy : frontier) {
+                    if (out >= kMaxMapNodesV2) {
+                        break;
+                    }
+                    if (xy.y < 0 || xy.y >= 15 || xy.x < 0 || xy.x >= 7) {
+                        continue;
+                    }
+                    if (seen[xy.y][xy.x]) {
+                        continue;
+                    }
+                    seen[xy.y][xy.x] = true;
+
+                    const auto& node = gc_.map->getNode(xy.x, xy.y);
+                    if (node.room == sts::Room::NONE || node.room == sts::Room::INVALID) {
+                        continue;
+                    }
+
+                    m_id(out) = static_cast<std::int32_t>(node.room);
+                    m_m(out) = true;
+
+                    m_f(out, 0) = static_cast<float>(node.x) / 6.0f;
+                    m_f(out, 1) = static_cast<float>(node.y) / 15.0f;
+                    const bool is_cur = (node.x == gc_.curMapNodeX && node.y == gc_.curMapNodeY && gc_.curMapNodeY >= 0);
+                    m_f(out, 2) = is_cur ? 1.0f : 0.0f;
+
+                    out += 1;
+                }
+
+                next.clear();
+                for (const auto& xy : frontier) {
+                    if (xy.y < 0 || xy.y >= 14) {
+                        continue;
+                    }
+                    if (xy.x < 0 || xy.x >= 7) {
+                        continue;
+                    }
+
+                    const auto& node = gc_.map->getNode(xy.x, xy.y);
+                    std::array<int, 3> edges{};
+                    int edge_count = 0;
+                    for (int i = 0; i < node.edgeCount && i < 3; ++i) {
+                        edges[edge_count++] = node.edges[i];
+                    }
+                    std::sort(edges.begin(), edges.begin() + edge_count);
+                    int unique_count = 0;
+                    for (int i = 0; i < edge_count; ++i) {
+                        if (unique_count == 0 || edges[i] != edges[unique_count - 1]) {
+                            edges[unique_count++] = edges[i];
+                        }
+                    }
+
+                    for (int i = 0; i < unique_count; ++i) {
+                        const int cx = edges[i];
+                        const int cy = xy.y + 1;
+                        if (cy < 0 || cy >= 15 || cx < 0 || cx >= 7) {
+                            continue;
+                        }
+                        if (seen[cy][cx]) {
+                            continue;
+                        }
+                        next.push_back({cx, cy});
+                    }
+                }
+                frontier.swap(next);
+            }
+        }
+    }
+
 private:
     sts::GameContext gc_;
     std::unique_ptr<sts::BattleContext> bc_;
@@ -2716,6 +2935,19 @@ PYBIND11_MODULE(lightspeed_core, m) {
             py::arg("monster_ids"),
             py::arg("monster_feats"),
             py::arg("monster_mask")
+        )
+        .def(
+            "write_state_v2_into",
+            &Simulator::write_state_v2_into,
+            py::arg("deck_ids"),
+            py::arg("deck_feats"),
+            py::arg("deck_mask"),
+            py::arg("relic_ids"),
+            py::arg("relic_feats"),
+            py::arg("relic_mask"),
+            py::arg("map_ids"),
+            py::arg("map_feats"),
+            py::arg("map_mask")
         );
 
     py::class_<SimulatorGroup>(m, "SimulatorGroup")

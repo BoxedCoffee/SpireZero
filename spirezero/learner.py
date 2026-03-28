@@ -31,8 +31,21 @@ def train_step(*, network: Any, optimizer: Any, batch: Any, device: Any | None =
     monster_feats = batch.monster_feats.to(device)
     monster_mask = batch.monster_mask.to(device)
 
+    deck_ids = batch.deck_ids.to(device)
+    deck_feats = batch.deck_feats.to(device)
+    deck_mask = batch.deck_mask.to(device)
+
+    relic_ids = batch.relic_ids.to(device)
+    relic_feats = batch.relic_feats.to(device)
+    relic_mask = batch.relic_mask.to(device)
+
+    map_ids = batch.map_ids.to(device)
+    map_feats = batch.map_feats.to(device)
+    map_mask = batch.map_mask.to(device)
+
     target_pi = batch.pi.to(device)
     target_z = batch.z.to(device)
+    is_mcts = batch.is_mcts.to(device)
 
     optimizer.zero_grad(set_to_none=True)
 
@@ -44,13 +57,25 @@ def train_step(*, network: Any, optimizer: Any, batch: Any, device: Any | None =
         monster_ids=monster_ids,
         monster_feats=monster_feats,
         monster_mask=monster_mask,
+        deck_ids=deck_ids,
+        deck_feats=deck_feats,
+        deck_mask=deck_mask,
+        relic_ids=relic_ids,
+        relic_feats=relic_feats,
+        relic_mask=relic_mask,
+        map_ids=map_ids,
+        map_feats=map_feats,
+        map_mask=map_mask,
     )
 
     value_loss = F.mse_loss(pred_v, target_z)
 
     target_pi = target_pi / target_pi.sum(dim=-1, keepdim=True).clamp(min=1e-8)
     logp = F.log_softmax(pred_pi_logits, dim=-1)
-    policy_loss = -(target_pi * logp).sum(dim=-1).mean()
+    per_sample = -(target_pi * logp).sum(dim=-1)
+    w = is_mcts.to(per_sample.dtype)
+    denom = w.sum().clamp(min=1.0)
+    policy_loss = (per_sample * w).sum() / denom
 
     loss = value_loss + policy_loss
     loss.backward()
@@ -61,3 +86,34 @@ def train_step(*, network: Any, optimizer: Any, batch: Any, device: Any | None =
         policy=float(policy_loss.detach().cpu().item()),
         value=float(value_loss.detach().cpu().item()),
     )
+
+
+def save_checkpoint(
+    path: str,
+    *,
+    network: Any,
+    optimizer: Any,
+    scheduler: Any | None = None,
+    version: int,
+    step: int | None = None,
+) -> None:
+    import pathlib
+
+    import torch
+
+    p = pathlib.Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+
+    payload: dict[str, Any] = {
+        "model": network.state_dict(),
+        "optimizer": optimizer.state_dict(),
+        "version": int(version),
+    }
+    if scheduler is not None:
+        payload["scheduler"] = scheduler.state_dict()
+    if step is not None:
+        payload["step"] = int(step)
+
+    tmp = p.with_suffix(p.suffix + ".tmp")
+    torch.save(payload, tmp)
+    tmp.replace(p)

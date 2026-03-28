@@ -8,7 +8,7 @@ import numpy as np
 
 from spirezero.action_mask import get_legal_action_mask
 from spirezero.mcts import ACTION_SPACE_SIZE, NeuralMCTS
-from spirezero.trajectory import Transition, copy_state_v1
+from spirezero.trajectory import Transition, copy_state_v1, copy_state_v2
 
 
 @dataclass(slots=True)
@@ -63,51 +63,139 @@ def _sample_action(pi: np.ndarray, rng: random.Random) -> int:
     return int(probs.argmax())
 
 
-def _is_done(obs_v1: dict[str, Any]) -> bool:
-    if not isinstance(obs_v1.get("combat_state"), dict):
-        return True
-    st = str(obs_v1.get("screen_type", "")).upper()
-    return st != "NONE"
-
-
 def _obs_v1(env: Any) -> dict[str, Any]:
     raw = env._sim.get_state_dict()
     return env._to_obs_v1(raw)
 
 
-def _step_until_combat(env: Any, max_steps: int = 400) -> None:
-    for _ in range(max_steps):
-        obs = _obs_v1(env)
-        if isinstance(obs.get("combat_state"), dict):
-            return
-        mask = get_legal_action_mask(obs)
-        legal = mask.nonzero()[0]
-        if legal.size == 0:
-            raise RuntimeError(f"no legal actions in screen_type={obs.get('screen_type')}")
-        env.step_tensor_v1(int(legal[0]))
-    raise RuntimeError("failed to reach combat")
-
-
-def play_episode(env: Any, mcts_config: MCTSConfig, network: Any | None) -> list[Transition]:
+def play_episode(
+    env: Any,
+    mcts_config: MCTSConfig,
+    network: Any | None,
+    *,
+    trace: list[str] | None = None,
+) -> list[Transition]:
     rng = random.Random(int(mcts_config.seed))
     env.reset_tensor_v1(seed=int(mcts_config.seed), character_class="ironclad", ascension=0)
-    _step_until_combat(env)
+
+    max_steps = 2000
+    if mcts_config.max_steps is not None:
+        max_steps = min(max_steps, int(mcts_config.max_steps))
+
+    deck_ids = np.zeros((100,), dtype=np.int32)
+    deck_feats = np.zeros((100, 4), dtype=np.float32)
+    deck_mask = np.zeros((100,), dtype=np.bool_)
+
+    relic_ids = np.zeros((50,), dtype=np.int32)
+    relic_feats = np.zeros((50, 2), dtype=np.float32)
+    relic_mask = np.zeros((50,), dtype=np.bool_)
+
+    map_ids = np.zeros((15,), dtype=np.int32)
+    map_feats = np.zeros((15, 3), dtype=np.float32)
+    map_mask = np.zeros((15,), dtype=np.bool_)
 
     episode: list[Transition] = []
+    step_rewards: list[float] = []
+
+    obs = _obs_v1(env)
+    prev_hp = int(obs.get("current_hp") or 0)
+    prev_floor = int(obs.get("floor") or 0)
+    prev_in_combat = isinstance(obs.get("combat_state"), dict)
+    prev_room_type = str(obs.get("room_type", "")).upper()
+    if trace is not None:
+        trace.append(str(obs.get("screen_type", "")))
 
     step_count = 0
     while True:
         obs = _obs_v1(env)
-        if _is_done(obs):
+        if env.is_terminal(obs):
             break
-        if mcts_config.max_steps is not None and step_count >= int(mcts_config.max_steps):
+        if step_count >= max_steps:
             break
 
-        root_bytes = env._sim.save_state_to_bytes()
-        mcts = NeuralMCTS(sim=env._sim, model=network, c_puct=mcts_config.c_puct, rng=rng)
-        root = mcts.run(root_state_bytes=root_bytes, num_simulations=mcts_config.num_simulations)
+        if trace is not None:
+            trace.append(str(obs.get("screen_type", "")))
 
-        pi = _pi_from_visits(root, temperature=float(mcts_config.temperature))
+        legal_mask = get_legal_action_mask(obs)
+        legal = legal_mask.nonzero()[0]
+        if legal.size <= 0:
+            break
+
+        in_combat = isinstance(obs.get("combat_state"), dict)
+        root_bytes: bytes | None = None
+        if in_combat:
+            try:
+                root_bytes = env._sim.save_state_to_bytes()
+            except Exception:
+                root_bytes = None
+
+        if in_combat and root_bytes is not None:
+            mcts = NeuralMCTS(sim=env._sim, model=network, c_puct=mcts_config.c_puct, rng=rng)
+            root = mcts.run(root_state_bytes=root_bytes, num_simulations=mcts_config.num_simulations)
+            pi = _pi_from_visits(root, temperature=float(mcts_config.temperature)) if root.children else np.zeros((ACTION_SPACE_SIZE,), dtype=np.float32)
+            pi = pi * legal_mask.astype(np.float32)
+            if float(pi.sum()) <= 0.0:
+                pi = np.zeros((ACTION_SPACE_SIZE,), dtype=np.float32)
+                pi[legal] = 1.0 / float(legal.size)
+        else:
+            if network is None:
+                pi = np.zeros((ACTION_SPACE_SIZE,), dtype=np.float32)
+                pi[legal] = 1.0 / float(legal.size)
+            else:
+                import torch
+
+                try:
+                    model_device = next(network.parameters()).device
+                except Exception:
+                    model_device = torch.device("cpu")
+
+                env._sim.write_state_v2_into(
+                    deck_ids,
+                    deck_feats,
+                    deck_mask,
+                    relic_ids,
+                    relic_feats,
+                    relic_mask,
+                    map_ids,
+                    map_feats,
+                    map_mask,
+                )
+
+                deck_ids_safe = np.where(deck_mask, deck_ids, 0).astype(np.int64)
+                relic_ids_safe = np.where(relic_mask, relic_ids, 0).astype(np.int64)
+                map_ids_safe = np.where(map_mask, map_ids, 0).astype(np.int64)
+
+                with torch.no_grad():
+                    logits_t, _ = network(
+                        global_feats=torch.from_numpy(env._tensor_global_feats).unsqueeze(0).to(model_device),
+                        hand_ids=torch.from_numpy(env._tensor_hand_ids.astype(np.int64)).unsqueeze(0).to(model_device),
+                        hand_feats=torch.from_numpy(env._tensor_hand_feats).unsqueeze(0).to(model_device),
+                        hand_mask=torch.from_numpy(env._tensor_hand_mask).unsqueeze(0).to(model_device),
+                        monster_ids=torch.from_numpy(env._tensor_monster_ids.astype(np.int64)).unsqueeze(0).to(model_device),
+                        monster_feats=torch.from_numpy(env._tensor_monster_feats).unsqueeze(0).to(model_device),
+                        monster_mask=torch.from_numpy(env._tensor_monster_mask).unsqueeze(0).to(model_device),
+                        deck_ids=torch.from_numpy(deck_ids_safe).unsqueeze(0).to(model_device),
+                        deck_feats=torch.from_numpy(deck_feats).unsqueeze(0).to(model_device),
+                        deck_mask=torch.from_numpy(deck_mask).unsqueeze(0).to(model_device),
+                        relic_ids=torch.from_numpy(relic_ids_safe).unsqueeze(0).to(model_device),
+                        relic_feats=torch.from_numpy(relic_feats).unsqueeze(0).to(model_device),
+                        relic_mask=torch.from_numpy(relic_mask).unsqueeze(0).to(model_device),
+                        map_ids=torch.from_numpy(map_ids_safe).unsqueeze(0).to(model_device),
+                        map_feats=torch.from_numpy(map_feats).unsqueeze(0).to(model_device),
+                        map_mask=torch.from_numpy(map_mask).unsqueeze(0).to(model_device),
+                    )
+
+                logits = logits_t.detach().cpu().numpy().reshape(-1).astype(np.float32)
+                pi = logits.copy()
+                pi[~legal_mask] = -1e9
+                x = pi[legal].astype(np.float64)
+                x = x - float(x.max())
+                exp_x = np.exp(x)
+                denom = float(exp_x.sum())
+                probs = exp_x / denom if denom > 0.0 else np.full((legal.size,), 1.0 / float(legal.size))
+                pi = np.zeros((ACTION_SPACE_SIZE,), dtype=np.float32)
+                pi[legal] = probs.astype(np.float32)
+
         if mcts_config.sample_actions:
             action = _sample_action(pi, rng)
         else:
@@ -122,21 +210,91 @@ def play_episode(env: Any, mcts_config: MCTSConfig, network: Any | None) -> list
             "monster_feats": env._tensor_monster_feats,
             "monster_mask": env._tensor_monster_mask,
         }
-        episode.append(Transition(state_v1=copy_state_v1(state), pi=pi.astype(np.float32), reward=0.0))
 
-        env._sim.load_state_from_bytes(root_bytes)
-        env.step_tensor_v1(int(action))
+        env._sim.write_state_v2_into(
+            deck_ids,
+            deck_feats,
+            deck_mask,
+            relic_ids,
+            relic_feats,
+            relic_mask,
+            map_ids,
+            map_feats,
+            map_mask,
+        )
+        state_v2 = {
+            "deck_ids": deck_ids,
+            "deck_feats": deck_feats,
+            "deck_mask": deck_mask,
+            "relic_ids": relic_ids,
+            "relic_feats": relic_feats,
+            "relic_mask": relic_mask,
+            "map_ids": map_ids,
+            "map_feats": map_feats,
+            "map_mask": map_mask,
+        }
+        episode.append(
+            Transition(
+                state_v1=copy_state_v1(state),
+                state_v2=copy_state_v2(state_v2),
+                search_type="mcts" if in_combat and root_bytes is not None else "single_step",
+                pi=pi.astype(np.float32),
+                reward=0.0,
+            )
+        )
+
+        if root_bytes is not None:
+            env._sim.load_state_from_bytes(root_bytes)
+        try:
+            env.step_tensor_v1(int(action))
+        except Exception:
+            if legal.size <= 0:
+                break
+            fallback = int(legal[0])
+            episode[-1].pi = np.zeros((ACTION_SPACE_SIZE,), dtype=np.float32)
+            episode[-1].pi[fallback] = 1.0
+            if root_bytes is not None:
+                env._sim.load_state_from_bytes(root_bytes)
+            env.step_tensor_v1(fallback)
+
+        next_obs = _obs_v1(env)
+        next_hp = int(next_obs.get("current_hp") or 0)
+        next_floor = int(next_obs.get("floor") or 0)
+        next_in_combat = isinstance(next_obs.get("combat_state"), dict)
+        next_room_type = str(next_obs.get("room_type", "")).upper()
+
+        r = 0.0
+        if next_floor > prev_floor:
+            r += 0.1 * float(next_floor - prev_floor)
+        if prev_in_combat and (not next_in_combat) and prev_room_type == "ELITE":
+            r += 0.5
+        dmg = max(0, prev_hp - next_hp)
+        r -= 0.02 * float(dmg)
+        step_rewards.append(float(r))
+
+        prev_hp = next_hp
+        prev_floor = next_floor
+        prev_in_combat = next_in_combat
+        prev_room_type = next_room_type
+
         step_count += 1
 
-    z = 0.0
-    if step_count > 0:
-        obs = _obs_v1(env)
-        if env.is_terminal(obs):
-            z = -1.0
-        elif not isinstance(obs.get("combat_state"), dict):
-            z = 1.0
+    terminal = 0.0
+    obs = _obs_v1(env)
+    if env.is_terminal(obs):
+        st = str(obs.get("screen_type", "")).upper()
+        terminal = -1.0 if st == "GAME_OVER" else 1.0
 
-    for t in episode:
-        t.reward = float(z)
+    if episode:
+        g_next = float(terminal)
+        gamma = 0.99
+        for i in range(len(episode) - 1, -1, -1):
+            if i == len(episode) - 1:
+                g = float(terminal)
+            else:
+                r = step_rewards[i] if i < len(step_rewards) else 0.0
+                g = float(r) + gamma * g_next
+            episode[i].reward = float(g)
+            g_next = float(g)
 
     return episode

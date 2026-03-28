@@ -17,6 +17,7 @@ venv/
 logs/
 checkpoints/
 rollouts/
+runs/
 fixtures/
 trajectories/
 GOG/

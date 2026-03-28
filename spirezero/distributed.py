@@ -1,0 +1,301 @@
+from __future__ import annotations
+
+import dataclasses
+import queue
+import time
+from typing import Any
+
+
+def make_shared_state(model: Any) -> dict[str, Any]:
+    import torch
+
+    shared: dict[str, Any] = {}
+    for key, tensor in model.state_dict().items():
+        t = tensor.detach().cpu().clone()
+        if isinstance(t, torch.Tensor):
+            t.share_memory_()
+        shared[key] = t
+    return shared
+
+
+def copy_weights_to_shared(model: Any, shared_state: dict[str, Any]) -> None:
+    import torch
+
+    src_state = model.state_dict()
+    with torch.no_grad():
+        for key, dst in shared_state.items():
+            if key in src_state:
+                dst.copy_(src_state[key])
+
+
+def copy_weights_from_shared(model: Any, shared_state: dict[str, Any]) -> None:
+    import torch
+
+    dst_state = model.state_dict()
+    with torch.no_grad():
+        for key, src in shared_state.items():
+            if key in dst_state:
+                dst_state[key].copy_(src)
+
+
+def actor_worker(
+    actor_id: int,
+    mcts_config: Any,
+    episode_queue: Any,
+    shared_state: dict[str, Any],
+    version_counter: Any,
+    stop_flag: Any,
+    lock: Any | None = None,
+    temperature_start: float = 1.0,
+    temperature_end: float = 0.2,
+    temperature_decay_versions: int = 10_000,
+) -> None:
+    import torch
+
+    torch.set_num_threads(1)
+    try:
+        torch.set_num_interop_threads(1)
+    except Exception:
+        pass
+
+    from spirezero.lightspeed_env import LightspeedSimEnv
+    from spirezero.network import PolicyValueNet
+    from spirezero.self_play import play_episode
+
+    env = LightspeedSimEnv()
+    local_net = PolicyValueNet()
+    local_net.to(torch.device("cpu"))
+    local_net.eval()
+
+    local_version = -1
+    episode_index = 0
+
+    while not bool(stop_flag.value):
+        current_version = int(version_counter.value)
+        if current_version != local_version:
+            if lock is None:
+                copy_weights_from_shared(local_net, shared_state)
+            else:
+                with lock:
+                    copy_weights_from_shared(local_net, shared_state)
+            local_version = current_version
+
+        seed = int(getattr(mcts_config, "seed", 0))
+        cfg = mcts_config
+        try:
+            t = float(temperature_start)
+            if int(temperature_decay_versions) > 0:
+                frac = min(1.0, float(current_version) / float(int(temperature_decay_versions)))
+                t = float(temperature_start) + (float(temperature_end) - float(temperature_start)) * frac
+            cfg = dataclasses.replace(
+                mcts_config,
+                seed=seed + 10_000 * int(actor_id) + int(episode_index),
+                temperature=t,
+            )
+        except Exception:
+            pass
+
+        try:
+            episode = play_episode(env, cfg, local_net)
+        except Exception:
+            continue
+
+        while not bool(stop_flag.value):
+            try:
+                episode_queue.put(episode, timeout=1.0)
+                break
+            except queue.Full:
+                pass
+
+        episode_index += 1
+
+
+def learner_worker(
+    learner_config: Any,
+    episode_queue: Any,
+    shared_state: dict[str, Any],
+    version_counter: Any,
+    stop_flag: Any,
+    lock: Any | None = None,
+) -> None:
+    import torch
+
+    from torch.utils.tensorboard import SummaryWriter
+
+    from spirezero.buffer import ReplayBuffer
+    from spirezero.learner import save_checkpoint, train_step
+    from spirezero.network import PolicyValueNet
+
+    try:
+        torch.set_num_threads(int(getattr(learner_config, "torch_threads", 0) or learner_config.get("torch_threads", 4)))
+        torch.set_num_interop_threads(
+            int(getattr(learner_config, "torch_interop_threads", 0) or learner_config.get("torch_interop_threads", 1))
+        )
+    except Exception:
+        pass
+
+    batch_size = int(getattr(learner_config, "batch_size", 0) or learner_config.get("batch_size", 32))
+    lr = float(getattr(learner_config, "lr", 0.0) or learner_config.get("lr", 1e-4))
+    max_size = int(getattr(learner_config, "buffer_size", 0) or learner_config.get("buffer_size", 200_000))
+    publish_every = int(
+        getattr(learner_config, "publish_every", 0) or learner_config.get("publish_every", 10)
+    )
+    profile_time = float(getattr(learner_config, "profile_time", 0.0) or learner_config.get("profile_time", 0.0))
+    checkpoint_every = int(
+        getattr(learner_config, "checkpoint_every", 0) or learner_config.get("checkpoint_every", 500)
+    )
+    checkpoint_path = str(
+        getattr(learner_config, "checkpoint_path", "") or learner_config.get("checkpoint_path", "checkpoints/latest.pt")
+    )
+    log_dir = str(getattr(learner_config, "log_dir", "") or learner_config.get("log_dir", "runs/spirezero_v1"))
+    lr_decay_step_size = int(
+        getattr(learner_config, "lr_decay_step_size", 0) or learner_config.get("lr_decay_step_size", 5000)
+    )
+    lr_decay_gamma = float(
+        getattr(learner_config, "lr_decay_gamma", 0.0) or learner_config.get("lr_decay_gamma", 0.9)
+    )
+    temperature_start = float(
+        getattr(learner_config, "temperature_start", 0.0) or learner_config.get("temperature_start", 1.0)
+    )
+    temperature_end = float(
+        getattr(learner_config, "temperature_end", 0.0) or learner_config.get("temperature_end", 0.2)
+    )
+    temperature_decay_versions = int(
+        getattr(learner_config, "temperature_decay_versions", 0) or learner_config.get("temperature_decay_versions", 10_000)
+    )
+
+    device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
+    model = PolicyValueNet().to(device)
+    copy_weights_from_shared(model, shared_state)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=lr)
+
+    scheduler = None
+    if lr_decay_step_size > 0 and lr_decay_gamma > 0.0 and lr_decay_gamma < 1.0:
+        scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=lr_decay_step_size, gamma=lr_decay_gamma)
+
+    if checkpoint_path:
+        import pathlib
+
+        p = pathlib.Path(checkpoint_path)
+        if p.exists():
+            ckpt = torch.load(p, map_location="cpu")
+            if isinstance(ckpt, dict):
+                if isinstance(ckpt.get("model"), dict):
+                    model.load_state_dict(ckpt["model"], strict=False)
+                if isinstance(ckpt.get("optimizer"), dict):
+                    try:
+                        optimizer.load_state_dict(ckpt["optimizer"])
+                    except Exception:
+                        pass
+                if scheduler is not None and isinstance(ckpt.get("scheduler"), dict):
+                    try:
+                        scheduler.load_state_dict(ckpt["scheduler"])
+                    except Exception:
+                        pass
+                if "version" in ckpt:
+                    version_counter.value = int(ckpt["version"])
+
+            copy_weights_to_shared(model, shared_state)
+
+    buffer = ReplayBuffer(max_size=max_size, seed=0)
+    step = 0
+    last_publish = -1
+    transitions_processed = 0
+
+    start_time = time.time()
+
+    writer = SummaryWriter(log_dir=log_dir)
+
+    while not bool(stop_flag.value):
+        if profile_time > 0.0 and (time.time() - start_time) >= profile_time:
+            stop_flag.value = 1
+            break
+
+        drained = 0
+        drain_deadline = time.monotonic() + 0.05
+        while time.monotonic() < drain_deadline:
+            try:
+                episode = episode_queue.get(timeout=0.01)
+            except queue.Empty:
+                break
+            buffer.add_episode(episode)
+            transitions_processed += len(episode)
+            drained += 1
+
+        if len(buffer) < batch_size:
+            if drained == 0:
+                time.sleep(0.01)
+            continue
+
+        batch = buffer.sample(batch_size)
+        losses = train_step(network=model, optimizer=optimizer, batch=batch, device=device)
+        if scheduler is not None:
+            scheduler.step()
+        step += 1
+
+        try:
+            qsize = int(episode_queue.qsize())
+        except Exception:
+            qsize = -1
+
+        writer.add_scalar("Loss/Total", float(losses.total), step)
+        writer.add_scalar("Loss/Policy", float(losses.policy), step)
+        writer.add_scalar("Loss/Value", float(losses.value), step)
+        writer.add_scalar("System/QueueSize", float(qsize), step)
+        writer.add_scalar("System/Buffer_Size", float(len(buffer)), step)
+        writer.add_scalar("System/LR", float(optimizer.param_groups[0]["lr"]), step)
+        if temperature_decay_versions > 0:
+            frac = min(1.0, float(int(version_counter.value)) / float(temperature_decay_versions))
+        else:
+            frac = 0.0
+        tau = float(temperature_start) + (float(temperature_end) - float(temperature_start)) * float(frac)
+        writer.add_scalar("System/Temperature", float(tau), step)
+
+        if checkpoint_every > 0 and step % checkpoint_every == 0:
+            save_checkpoint(
+                checkpoint_path,
+                network=model,
+                optimizer=optimizer,
+                scheduler=scheduler,
+                version=int(version_counter.value),
+                step=step,
+            )
+
+        if publish_every > 0 and step % publish_every == 0 and step != last_publish:
+            if lock is None:
+                copy_weights_to_shared(model, shared_state)
+                version_counter.value = int(version_counter.value) + 1
+            else:
+                with lock:
+                    copy_weights_to_shared(model, shared_state)
+                    version_counter.value = int(version_counter.value) + 1
+            last_publish = step
+
+            print(
+                "[Learner]",
+                "step=",
+                step,
+                "loss=",
+                f"{losses.total:.4f}",
+                "policy=",
+                f"{losses.policy:.4f}",
+                "value=",
+                f"{losses.value:.4f}",
+                "buffer=",
+                len(buffer),
+                "queue=",
+                qsize,
+            )
+
+    writer.flush()
+    writer.close()
+
+    elapsed = max(1e-6, time.time() - start_time)
+    try:
+        final_qsize = int(episode_queue.qsize())
+    except Exception:
+        final_qsize = -1
+    print("PROFILE SUMMARY")
+    print("Total Transitions Processed:", transitions_processed)
+    print("Average TPS:", transitions_processed / elapsed)
+    print("Final Queue Size:", final_qsize)

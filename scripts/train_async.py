@@ -1,0 +1,156 @@
+from __future__ import annotations
+
+import argparse
+import pathlib
+import sys
+from pathlib import Path
+
+import torch.multiprocessing as mp
+
+repo_root = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(repo_root))
+
+from spirezero.distributed import actor_worker, learner_worker, make_shared_state
+from spirezero.network import PolicyValueNet
+from spirezero.self_play import MCTSConfig
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--single-thread-bench", action="store_true")
+    parser.add_argument("--actors", type=int, default=4)
+    parser.add_argument("--queue-mult", type=int, default=2)
+    parser.add_argument("--batch-size", type=int, default=256)
+    parser.add_argument("--buffer-size", type=int, default=50_000)
+    parser.add_argument("--publish-every", type=int, default=10)
+    parser.add_argument("--profile-time", type=float, default=0.0)
+    parser.add_argument("--checkpoint-every", type=int, default=500)
+    parser.add_argument("--checkpoint-path", type=str, default="checkpoints/latest.pt")
+    parser.add_argument("--log-dir", type=str, default="runs/spirezero_v1")
+    parser.add_argument("--torch-threads", type=int, default=4)
+    parser.add_argument("--torch-interop-threads", type=int, default=1)
+    parser.add_argument("--lr-decay-step-size", type=int, default=5000)
+    parser.add_argument("--lr-decay-gamma", type=float, default=0.9)
+    parser.add_argument("--temperature-start", type=float, default=1.0)
+    parser.add_argument("--temperature-end", type=float, default=0.2)
+    parser.add_argument("--temperature-decay-versions", type=int, default=10_000)
+    parser.add_argument("--lr", type=float, default=1e-4)
+    parser.add_argument("--num-simulations", type=int, default=50)
+    parser.add_argument("--max-steps", type=int, default=50)
+    args = parser.parse_args()
+
+    if bool(args.single_thread_bench):
+        import time
+
+        from spirezero.lightspeed_env import LightspeedSimEnv
+        from spirezero.self_play import play_episode
+
+        env = LightspeedSimEnv()
+        network = PolicyValueNet().to("cpu")
+        cfg = MCTSConfig(num_simulations=int(args.num_simulations), sample_actions=True, seed=123)
+
+        start = time.perf_counter()
+        episode = play_episode(env, cfg, network)
+        elapsed = time.perf_counter() - start
+        steps = len(episode)
+        sps = steps / max(elapsed, 1e-9)
+
+        print(f"Episode time: {elapsed:.2f}s, Steps: {steps}, SPS: {sps:.2f}")
+        return
+
+    mp.set_start_method("spawn", force=True)
+
+    num_actors = int(args.actors)
+    episode_queue: mp.Queue = mp.Queue(maxsize=max(1, num_actors * int(args.queue_mult)))
+    version_counter = mp.Value("i", 0)
+    stop_flag = mp.Value("b", 0)
+    lock = mp.Lock()
+
+    shared_state = make_shared_state(PolicyValueNet())
+
+    checkpoint_path = str(args.checkpoint_path)
+    if checkpoint_path:
+        p = Path(checkpoint_path)
+        if p.exists():
+            import torch
+
+            ckpt = torch.load(p, map_location="cpu")
+            if isinstance(ckpt, dict):
+                model_sd = ckpt.get("model")
+                if isinstance(model_sd, dict):
+                    for key, t in shared_state.items():
+                        if key in model_sd:
+                            t.copy_(model_sd[key].detach().cpu())
+                if "version" in ckpt:
+                    version_counter.value = int(ckpt["version"])
+
+    learner_config = {
+        "batch_size": int(args.batch_size),
+        "lr": float(args.lr),
+        "buffer_size": int(args.buffer_size),
+        "publish_every": int(args.publish_every),
+        "profile_time": float(args.profile_time),
+        "checkpoint_every": int(args.checkpoint_every),
+        "checkpoint_path": checkpoint_path,
+        "log_dir": str(args.log_dir),
+        "torch_threads": int(args.torch_threads),
+        "torch_interop_threads": int(args.torch_interop_threads),
+        "lr_decay_step_size": int(args.lr_decay_step_size),
+        "lr_decay_gamma": float(args.lr_decay_gamma),
+        "temperature_start": float(args.temperature_start),
+        "temperature_end": float(args.temperature_end),
+        "temperature_decay_versions": int(args.temperature_decay_versions),
+    }
+
+    mcts_config = MCTSConfig(
+        num_simulations=int(args.num_simulations),
+        max_steps=int(args.max_steps),
+        sample_actions=True,
+        seed=0,
+    )
+
+    actors: list[mp.Process] = []
+    for actor_id in range(num_actors):
+        p = mp.Process(
+            target=actor_worker,
+            args=(
+                actor_id,
+                mcts_config,
+                episode_queue,
+                shared_state,
+                version_counter,
+                stop_flag,
+                lock,
+                float(args.temperature_start),
+                float(args.temperature_end),
+                int(args.temperature_decay_versions),
+            ),
+            daemon=True,
+            name=f"actor_{actor_id}",
+        )
+        p.start()
+        actors.append(p)
+        print("Spawned actor", actor_id, "pid=", p.pid)
+
+    try:
+        learner_worker(
+            learner_config=learner_config,
+            episode_queue=episode_queue,
+            shared_state=shared_state,
+            version_counter=version_counter,
+            stop_flag=stop_flag,
+            lock=lock,
+        )
+    except KeyboardInterrupt:
+        print("Stopping...")
+    finally:
+        stop_flag.value = 1
+        for p in actors:
+            p.join(timeout=10)
+            if p.is_alive():
+                p.kill()
+
+
+if __name__ == "__main__":
+    mp.freeze_support()
+    main()

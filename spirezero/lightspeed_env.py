@@ -169,6 +169,15 @@ class LightspeedSimEnv(SimEnv):
     _tensor_monster_ids: Any | None = None
     _tensor_monster_feats: Any | None = None
     _tensor_monster_mask: Any | None = None
+    _tensor_deck_ids: Any | None = None
+    _tensor_deck_feats: Any | None = None
+    _tensor_deck_mask: Any | None = None
+    _tensor_relic_ids: Any | None = None
+    _tensor_relic_feats: Any | None = None
+    _tensor_relic_mask: Any | None = None
+    _tensor_map_ids: Any | None = None
+    _tensor_map_feats: Any | None = None
+    _tensor_map_mask: Any | None = None
 
     def reset(self, *, seed: int, character_class: str, ascension: int) -> JsonDict:
         try:
@@ -257,6 +266,88 @@ class LightspeedSimEnv(SimEnv):
             "monster_ids": self._tensor_monster_ids,
             "monster_feats": self._tensor_monster_feats,
             "monster_mask": self._tensor_monster_mask,
+        }
+
+    def reset_tensor_v2(self, *, seed: int, character_class: str, ascension: int):
+        import numpy as np
+
+        self.reset(seed=seed, character_class=character_class, ascension=ascension)
+
+        self._tensor_deck_ids = np.zeros((100,), dtype=np.int32)
+        self._tensor_deck_feats = np.zeros((100, 4), dtype=np.float32)
+        self._tensor_deck_mask = np.zeros((100,), dtype=np.bool_)
+
+        self._tensor_relic_ids = np.zeros((50,), dtype=np.int32)
+        self._tensor_relic_feats = np.zeros((50, 2), dtype=np.float32)
+        self._tensor_relic_mask = np.zeros((50,), dtype=np.bool_)
+
+        self._tensor_map_ids = np.zeros((15,), dtype=np.int32)
+        self._tensor_map_feats = np.zeros((15, 3), dtype=np.float32)
+        self._tensor_map_mask = np.zeros((15,), dtype=np.bool_)
+
+        if self._sim is not None:
+            self._sim.write_state_v2_into(
+                self._tensor_deck_ids,
+                self._tensor_deck_feats,
+                self._tensor_deck_mask,
+                self._tensor_relic_ids,
+                self._tensor_relic_feats,
+                self._tensor_relic_mask,
+                self._tensor_map_ids,
+                self._tensor_map_feats,
+                self._tensor_map_mask,
+            )
+
+        return {
+            "deck_ids": self._tensor_deck_ids,
+            "deck_feats": self._tensor_deck_feats,
+            "deck_mask": self._tensor_deck_mask,
+            "relic_ids": self._tensor_relic_ids,
+            "relic_feats": self._tensor_relic_feats,
+            "relic_mask": self._tensor_relic_mask,
+            "map_ids": self._tensor_map_ids,
+            "map_feats": self._tensor_map_feats,
+            "map_mask": self._tensor_map_mask,
+        }
+
+    def step_tensor_v2(self, action_index: int):
+        if self._sim is None:
+            raise RuntimeError("Simulator not initialized; call reset_tensor_v2() first")
+        if (
+            self._tensor_deck_ids is None
+            or self._tensor_deck_feats is None
+            or self._tensor_deck_mask is None
+            or self._tensor_relic_ids is None
+            or self._tensor_relic_feats is None
+            or self._tensor_relic_mask is None
+            or self._tensor_map_ids is None
+            or self._tensor_map_feats is None
+            or self._tensor_map_mask is None
+        ):
+            raise RuntimeError("Tensor buffers not initialized; call reset_tensor_v2() first")
+
+        self._sim.step(int(action_index))
+        self._sim.write_state_v2_into(
+            self._tensor_deck_ids,
+            self._tensor_deck_feats,
+            self._tensor_deck_mask,
+            self._tensor_relic_ids,
+            self._tensor_relic_feats,
+            self._tensor_relic_mask,
+            self._tensor_map_ids,
+            self._tensor_map_feats,
+            self._tensor_map_mask,
+        )
+        return {
+            "deck_ids": self._tensor_deck_ids,
+            "deck_feats": self._tensor_deck_feats,
+            "deck_mask": self._tensor_deck_mask,
+            "relic_ids": self._tensor_relic_ids,
+            "relic_feats": self._tensor_relic_feats,
+            "relic_mask": self._tensor_relic_mask,
+            "map_ids": self._tensor_map_ids,
+            "map_feats": self._tensor_map_feats,
+            "map_mask": self._tensor_map_mask,
         }
 
     def step_tensor_v1(self, action_index: int):

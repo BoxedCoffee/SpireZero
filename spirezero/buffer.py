@@ -19,6 +19,16 @@ class Batch:
     monster_ids: object
     monster_feats: object
     monster_mask: object
+    deck_ids: object
+    deck_feats: object
+    deck_mask: object
+    relic_ids: object
+    relic_feats: object
+    relic_mask: object
+    map_ids: object
+    map_feats: object
+    map_mask: object
+    is_mcts: object
     pi: object
     z: object
 
@@ -59,6 +69,20 @@ class ReplayBuffer:
         monster_feats = np.stack([t.state_v1["monster_feats"] for t in items]).astype(np.float32)
         monster_mask = np.stack([t.state_v1["monster_mask"] for t in items]).astype(np.bool_)
 
+        deck_ids = np.stack([t.state_v2["deck_ids"] for t in items]).astype(np.int64)
+        deck_feats = np.stack([t.state_v2["deck_feats"] for t in items]).astype(np.float32)
+        deck_mask = np.stack([t.state_v2["deck_mask"] for t in items]).astype(np.bool_)
+
+        relic_ids = np.stack([t.state_v2["relic_ids"] for t in items]).astype(np.int64)
+        relic_feats = np.stack([t.state_v2["relic_feats"] for t in items]).astype(np.float32)
+        relic_mask = np.stack([t.state_v2["relic_mask"] for t in items]).astype(np.bool_)
+
+        map_ids = np.stack([t.state_v2["map_ids"] for t in items]).astype(np.int64)
+        map_feats = np.stack([t.state_v2["map_feats"] for t in items]).astype(np.float32)
+        map_mask = np.stack([t.state_v2["map_mask"] for t in items]).astype(np.bool_)
+
+        is_mcts = np.asarray([t.search_type == "mcts" for t in items], dtype=np.bool_)
+
         pi = np.stack([t.pi for t in items]).astype(np.float32)
         if pi.shape != (batch_size, ACTION_SPACE_SIZE):
             raise ValueError("unexpected pi shape")
@@ -73,6 +97,16 @@ class ReplayBuffer:
             monster_ids=torch.from_numpy(monster_ids),
             monster_feats=torch.from_numpy(monster_feats),
             monster_mask=torch.from_numpy(monster_mask),
+            deck_ids=torch.from_numpy(deck_ids),
+            deck_feats=torch.from_numpy(deck_feats),
+            deck_mask=torch.from_numpy(deck_mask),
+            relic_ids=torch.from_numpy(relic_ids),
+            relic_feats=torch.from_numpy(relic_feats),
+            relic_mask=torch.from_numpy(relic_mask),
+            map_ids=torch.from_numpy(map_ids),
+            map_feats=torch.from_numpy(map_feats),
+            map_mask=torch.from_numpy(map_mask),
+            is_mcts=torch.from_numpy(is_mcts),
             pi=torch.from_numpy(pi),
             z=torch.from_numpy(z),
         )
