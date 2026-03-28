@@ -202,52 +202,90 @@ def learner_worker(
 
     writer = SummaryWriter(log_dir=log_dir)
 
-    while not bool(stop_flag.value):
-        if profile_time > 0.0 and (time.time() - start_time) >= profile_time:
-            stop_flag.value = 1
-            break
-
-        drained = 0
-        drain_deadline = time.monotonic() + 0.05
-        while time.monotonic() < drain_deadline:
-            try:
-                episode = episode_queue.get(timeout=0.01)
-            except queue.Empty:
+    try:
+        while not bool(stop_flag.value):
+            if profile_time > 0.0 and (time.time() - start_time) >= profile_time:
+                stop_flag.value = 1
                 break
-            buffer.add_episode(episode)
-            transitions_processed += len(episode)
-            drained += 1
 
-        if len(buffer) < batch_size:
-            if drained == 0:
-                time.sleep(0.01)
-            continue
+            drained = 0
+            drain_deadline = time.monotonic() + 0.05
+            while time.monotonic() < drain_deadline:
+                try:
+                    episode = episode_queue.get(timeout=0.01)
+                except queue.Empty:
+                    break
+                buffer.add_episode(episode)
+                transitions_processed += len(episode)
+                drained += 1
 
-        batch = buffer.sample(batch_size)
-        losses = train_step(network=model, optimizer=optimizer, batch=batch, device=device)
-        if scheduler is not None:
-            scheduler.step()
-        step += 1
+            if len(buffer) < batch_size:
+                if drained == 0:
+                    time.sleep(0.01)
+                continue
 
-        try:
-            qsize = int(episode_queue.qsize())
-        except Exception:
-            qsize = -1
+            batch = buffer.sample(batch_size)
+            losses = train_step(network=model, optimizer=optimizer, batch=batch, device=device)
+            if scheduler is not None:
+                scheduler.step()
+            step += 1
 
-        writer.add_scalar("Loss/Total", float(losses.total), step)
-        writer.add_scalar("Loss/Policy", float(losses.policy), step)
-        writer.add_scalar("Loss/Value", float(losses.value), step)
-        writer.add_scalar("System/QueueSize", float(qsize), step)
-        writer.add_scalar("System/Buffer_Size", float(len(buffer)), step)
-        writer.add_scalar("System/LR", float(optimizer.param_groups[0]["lr"]), step)
-        if temperature_decay_versions > 0:
-            frac = min(1.0, float(int(version_counter.value)) / float(temperature_decay_versions))
-        else:
-            frac = 0.0
-        tau = float(temperature_start) + (float(temperature_end) - float(temperature_start)) * float(frac)
-        writer.add_scalar("System/Temperature", float(tau), step)
+            try:
+                qsize = int(episode_queue.qsize())
+            except Exception:
+                qsize = -1
 
-        if checkpoint_every > 0 and step % checkpoint_every == 0:
+            writer.add_scalar("Loss/Total", float(losses.total), step)
+            writer.add_scalar("Loss/Policy", float(losses.policy), step)
+            writer.add_scalar("Loss/Value", float(losses.value), step)
+            writer.add_scalar("System/QueueSize", float(qsize), step)
+            writer.add_scalar("System/Buffer_Size", float(len(buffer)), step)
+            writer.add_scalar("System/LR", float(optimizer.param_groups[0]["lr"]), step)
+            if temperature_decay_versions > 0:
+                frac = min(1.0, float(int(version_counter.value)) / float(temperature_decay_versions))
+            else:
+                frac = 0.0
+            tau = float(temperature_start) + (float(temperature_end) - float(temperature_start)) * float(frac)
+            writer.add_scalar("System/Temperature", float(tau), step)
+
+            if checkpoint_every > 0 and step % checkpoint_every == 0:
+                save_checkpoint(
+                    checkpoint_path,
+                    network=model,
+                    optimizer=optimizer,
+                    scheduler=scheduler,
+                    version=int(version_counter.value),
+                    step=step,
+                )
+
+            if publish_every > 0 and step % publish_every == 0 and step != last_publish:
+                if lock is None:
+                    copy_weights_to_shared(model, shared_state)
+                    version_counter.value = int(version_counter.value) + 1
+                else:
+                    with lock:
+                        copy_weights_to_shared(model, shared_state)
+                        version_counter.value = int(version_counter.value) + 1
+                last_publish = step
+
+                print(
+                    "[Learner]",
+                    "step=",
+                    step,
+                    "loss=",
+                    f"{losses.total:.4f}",
+                    "policy=",
+                    f"{losses.policy:.4f}",
+                    "value=",
+                    f"{losses.value:.4f}",
+                    "buffer=",
+                    len(buffer),
+                    "queue=",
+                    qsize,
+                )
+    except KeyboardInterrupt:
+        if checkpoint_path:
+            print(f"\n[Learner] Caught KeyboardInterrupt; saving checkpoint at step {step}...")
             save_checkpoint(
                 checkpoint_path,
                 network=model,
@@ -256,35 +294,10 @@ def learner_worker(
                 version=int(version_counter.value),
                 step=step,
             )
-
-        if publish_every > 0 and step % publish_every == 0 and step != last_publish:
-            if lock is None:
-                copy_weights_to_shared(model, shared_state)
-                version_counter.value = int(version_counter.value) + 1
-            else:
-                with lock:
-                    copy_weights_to_shared(model, shared_state)
-                    version_counter.value = int(version_counter.value) + 1
-            last_publish = step
-
-            print(
-                "[Learner]",
-                "step=",
-                step,
-                "loss=",
-                f"{losses.total:.4f}",
-                "policy=",
-                f"{losses.policy:.4f}",
-                "value=",
-                f"{losses.value:.4f}",
-                "buffer=",
-                len(buffer),
-                "queue=",
-                qsize,
-            )
-
-    writer.flush()
-    writer.close()
+        raise
+    finally:
+        writer.flush()
+        writer.close()
 
     elapsed = max(1e-6, time.time() - start_time)
     try:
