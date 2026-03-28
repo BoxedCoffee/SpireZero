@@ -11,6 +11,16 @@ class Losses:
     value: float
 
 
+def make_scheduler(*, optimizer: Any, t_max: int = 2_500_000, eta_min: float = 1e-6) -> Any:
+    import torch
+
+    return torch.optim.lr_scheduler.CosineAnnealingLR(
+        optimizer,
+        T_max=int(t_max),
+        eta_min=float(eta_min),
+    )
+
+
 def train_step(*, network: Any, optimizer: Any, batch: Any, device: Any | None = None) -> Losses:
     try:
         import torch

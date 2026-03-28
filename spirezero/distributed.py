@@ -148,12 +148,8 @@ def learner_worker(
         getattr(learner_config, "checkpoint_path", "") or learner_config.get("checkpoint_path", "checkpoints/latest.pt")
     )
     log_dir = str(getattr(learner_config, "log_dir", "") or learner_config.get("log_dir", "runs/spirezero_v1"))
-    lr_decay_step_size = int(
-        getattr(learner_config, "lr_decay_step_size", 0) or learner_config.get("lr_decay_step_size", 5000)
-    )
-    lr_decay_gamma = float(
-        getattr(learner_config, "lr_decay_gamma", 0.0) or learner_config.get("lr_decay_gamma", 0.9)
-    )
+    cosine_tmax = int(getattr(learner_config, "cosine_tmax", 0) or learner_config.get("cosine_tmax", 2_500_000))
+    eta_min = float(getattr(learner_config, "eta_min", 0.0) or learner_config.get("eta_min", 1e-6))
     temperature_start = float(
         getattr(learner_config, "temperature_start", 0.0) or learner_config.get("temperature_start", 1.0)
     )
@@ -169,9 +165,9 @@ def learner_worker(
     copy_weights_from_shared(model, shared_state)
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr)
 
-    scheduler = None
-    if lr_decay_step_size > 0 and lr_decay_gamma > 0.0 and lr_decay_gamma < 1.0:
-        scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=lr_decay_step_size, gamma=lr_decay_gamma)
+    from spirezero.learner import make_scheduler
+
+    scheduler = make_scheduler(optimizer=optimizer, t_max=cosine_tmax, eta_min=eta_min) if cosine_tmax > 0 else None
 
     if checkpoint_path:
         import pathlib

@@ -29,8 +29,8 @@ def main() -> None:
     parser.add_argument("--log-dir", type=str, default="runs/run_02")
     parser.add_argument("--torch-threads", type=int, default=4)
     parser.add_argument("--torch-interop-threads", type=int, default=1)
-    parser.add_argument("--lr-decay-step-size", type=int, default=15000)
-    parser.add_argument("--lr-decay-gamma", type=float, default=0.9)
+    parser.add_argument("--cosine-tmax", type=int, default=2_500_000)
+    parser.add_argument("--eta-min", type=float, default=1e-6)
     parser.add_argument("--temperature-start", type=float, default=1.0)
     parser.add_argument("--temperature-end", type=float, default=0.2)
     parser.add_argument("--temperature-decay-versions", type=int, default=10_000)
@@ -95,8 +95,8 @@ def main() -> None:
         "log_dir": str(args.log_dir),
         "torch_threads": int(args.torch_threads),
         "torch_interop_threads": int(args.torch_interop_threads),
-        "lr_decay_step_size": int(args.lr_decay_step_size),
-        "lr_decay_gamma": float(args.lr_decay_gamma),
+        "cosine_tmax": int(args.cosine_tmax),
+        "eta_min": float(args.eta_min),
         "temperature_start": float(args.temperature_start),
         "temperature_end": float(args.temperature_end),
         "temperature_decay_versions": int(args.temperature_decay_versions),
