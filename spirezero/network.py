@@ -167,8 +167,14 @@ class PolicyValueNet(nn.Module):
     ) -> tuple[torch.Tensor, torch.Tensor]:
         global_x = self.global_proj(global_feats)
 
+        hand_ids_safe = torch.where(
+            hand_mask.to(torch.bool),
+            hand_ids.to(torch.long),
+            torch.zeros_like(hand_ids, dtype=torch.long),
+        ).clamp(min=0, max=MAX_CARD_ID - 1)
+
         hand_x = torch.cat(
-            [self.hand_id_embed(hand_ids.to(torch.long)), self.hand_feat_proj(hand_feats)],
+            [self.hand_id_embed(hand_ids_safe), self.hand_feat_proj(hand_feats)],
             dim=-1,
         )
         hand_pad = ~hand_mask.to(torch.bool)
@@ -179,9 +185,15 @@ class PolicyValueNet(nn.Module):
         hand_den = hand_w.sum(dim=1).clamp(min=1.0)
         hand_pool = hand_sum / hand_den
 
+        monster_ids_safe = torch.where(
+            monster_mask.to(torch.bool),
+            monster_ids.to(torch.long),
+            torch.zeros_like(monster_ids, dtype=torch.long),
+        ).clamp(min=0, max=MAX_MONSTER_ID - 1)
+
         monster_x = torch.cat(
             [
-                self.monster_id_embed(monster_ids.to(torch.long)),
+                self.monster_id_embed(monster_ids_safe),
                 self.monster_feat_proj(monster_feats),
             ],
             dim=-1,
@@ -196,9 +208,9 @@ class PolicyValueNet(nn.Module):
 
         deck_ids_safe = torch.where(
             deck_mask.to(torch.bool),
-            deck_ids.to(torch.long).clamp(min=0),
+            deck_ids.to(torch.long),
             torch.zeros_like(deck_ids, dtype=torch.long),
-        )
+        ).clamp(min=0, max=MAX_CARD_ID - 1)
         deck_x = torch.cat([self.deck_id_embed(deck_ids_safe), self.deck_feat_proj(deck_feats)], dim=-1)
         deck_pad = ~deck_mask.to(torch.bool)
         deck_x = self.deck_encoder(deck_x, src_key_padding_mask=deck_pad)
@@ -209,9 +221,9 @@ class PolicyValueNet(nn.Module):
 
         relic_ids_safe = torch.where(
             relic_mask.to(torch.bool),
-            relic_ids.to(torch.long).clamp(min=0),
+            relic_ids.to(torch.long),
             torch.zeros_like(relic_ids, dtype=torch.long),
-        )
+        ).clamp(min=0, max=MAX_RELIC_ID - 1)
         relic_x = torch.cat([self.relic_id_embed(relic_ids_safe), self.relic_feat_proj(relic_feats)], dim=-1)
         relic_x = self.relic_mlp(relic_x)
         relic_w = relic_mask.to(relic_x.dtype).unsqueeze(-1)
@@ -221,9 +233,9 @@ class PolicyValueNet(nn.Module):
 
         map_ids_safe = torch.where(
             map_mask.to(torch.bool),
-            map_ids.to(torch.long).clamp(min=0),
+            map_ids.to(torch.long),
             torch.zeros_like(map_ids, dtype=torch.long),
-        )
+        ).clamp(min=0, max=MAX_ROOM_ID - 1)
         map_x = torch.cat([self.map_id_embed(map_ids_safe), self.map_feat_proj(map_feats)], dim=-1)
         map_x = self.map_mlp(map_x)
         map_w = map_mask.to(map_x.dtype).unsqueeze(-1)
