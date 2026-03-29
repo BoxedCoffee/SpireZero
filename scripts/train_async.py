@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import os
 import argparse
 import pathlib
 import sys
 from pathlib import Path
+
+if "--cuda-launch-blocking" in sys.argv:
+    os.environ["CUDA_LAUNCH_BLOCKING"] = "1"
 
 import torch.multiprocessing as mp
 
@@ -17,6 +21,7 @@ from spirezero.self_play import MCTSConfig
 
 def main() -> None:
     parser = argparse.ArgumentParser()
+    parser.add_argument("--cuda-launch-blocking", action="store_true")
     parser.add_argument("--single-thread-bench", action="store_true")
     parser.add_argument("--actors", type=int, default=12)
     parser.add_argument("--queue-mult", type=int, default=2)
