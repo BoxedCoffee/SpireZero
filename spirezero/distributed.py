@@ -91,6 +91,7 @@ def actor_worker(
                 mcts_config,
                 seed=seed + 10_000 * int(actor_id) + int(episode_index),
                 temperature=t,
+                progress=int(current_version),
             )
         except Exception:
             pass

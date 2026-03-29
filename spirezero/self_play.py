@@ -19,6 +19,10 @@ class MCTSConfig:
     sample_actions: bool = True
     seed: int = 0
     max_steps: int | None = None
+    progress: int = 0
+    value_mix_start: float = 0.7
+    value_mix_end: float = 0.3
+    value_mix_decay_versions: int = 50_000
 
 
 def _pi_from_visits(root: Any, *, temperature: float) -> np.ndarray:
@@ -95,6 +99,7 @@ def play_episode(
     map_mask = np.zeros((15,), dtype=np.bool_)
 
     episode: list[Transition] = []
+    shaped_rewards: list[float] = []
 
     obs = _obs_v1(env)
     prev_hp = int(obs.get("current_hp") or 0)
@@ -262,6 +267,15 @@ def play_episode(
         next_in_combat = isinstance(next_obs.get("combat_state"), dict)
         next_room_type = str(next_obs.get("room_type", "")).upper()
 
+        shaped = 0.0
+        if next_floor > prev_floor:
+            shaped += 0.1 * float(next_floor - prev_floor)
+        if prev_in_combat and (not next_in_combat) and prev_room_type == "ELITE":
+            shaped += 0.5
+        dmg = max(0, prev_hp - next_hp)
+        shaped -= 0.02 * float(dmg)
+        shaped_rewards.append(float(shaped))
+
         prev_hp = next_hp
         prev_floor = next_floor
         prev_in_combat = next_in_combat
@@ -277,10 +291,27 @@ def play_episode(
 
     if episode:
         gamma = 0.99
-        z = float(terminal)
-        for i in range(len(episode)):
-            dist = (len(episode) - 1) - i
-            episode[i].reward = float((gamma ** dist) * z)
+        done = bool(env.is_terminal(obs))
+        sparse_G = float(terminal) if done else 0.0
+        shaped_G = float(terminal) if done else 0.0
+
+        start_w = float(mcts_config.value_mix_start)
+        end_w = float(mcts_config.value_mix_end)
+        decay = max(1, int(mcts_config.value_mix_decay_versions))
+        frac = min(1.0, float(int(mcts_config.progress)) / float(decay))
+        shaped_w = start_w + (end_w - start_w) * frac
+        shaped_w = float(np.clip(shaped_w, min(start_w, end_w), max(start_w, end_w)))
+        sparse_w = 1.0 - shaped_w
+
+        for i in range(len(episode) - 1, -1, -1):
+            if i == len(episode) - 1 and done:
+                pass
+            else:
+                sparse_G = gamma * sparse_G
+                r = shaped_rewards[i] if i < len(shaped_rewards) else 0.0
+                shaped_G = float(r) + gamma * shaped_G
+            v = shaped_w * shaped_G + sparse_w * sparse_G
+            episode[i].reward = float(np.clip(v, -1.0, 1.0))
 
     st = str(obs.get("screen_type", "")).upper()
     floor = float(int(obs.get("floor") or 0))
