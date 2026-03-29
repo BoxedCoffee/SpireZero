@@ -11,6 +11,11 @@ from spirezero.mcts import ACTION_SPACE_SIZE, NeuralMCTS
 from spirezero.trajectory import Transition, copy_state_v1, copy_state_v2
 
 
+FLOOR_BONUS = 0.25
+ELITE_BONUS = 1.0
+HP_PENALTY = 0.02
+
+
 @dataclass(slots=True)
 class MCTSConfig:
     num_simulations: int = 100
@@ -269,11 +274,11 @@ def play_episode(
 
         shaped = 0.0
         if next_floor > prev_floor:
-            shaped += 0.1 * float(next_floor - prev_floor)
+            shaped += float(FLOOR_BONUS) * float(next_floor - prev_floor)
         if prev_in_combat and (not next_in_combat) and prev_room_type == "ELITE":
-            shaped += 0.5
+            shaped += float(ELITE_BONUS)
         dmg = max(0, prev_hp - next_hp)
-        shaped -= 0.02 * float(dmg)
+        shaped -= float(HP_PENALTY) * float(dmg)
         shaped_rewards.append(float(shaped))
 
         prev_hp = next_hp
