@@ -28,10 +28,53 @@ def train_step(*, network: Any, optimizer: Any, batch: Any, device: Any | None =
     except ImportError as e:
         raise ImportError("train_step requires PyTorch installed") from e
 
+    from dataclasses import fields
+
+    from spirezero.network import MAX_CARD_ID, MAX_MONSTER_ID, MAX_RELIC_ID, MAX_ROOM_ID
+
     if device is None:
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     network.train()
+
+    id_specs = (
+        ("hand_ids", "hand_mask", int(MAX_CARD_ID)),
+        ("monster_ids", "monster_mask", int(MAX_MONSTER_ID)),
+        ("deck_ids", "deck_mask", int(MAX_CARD_ID)),
+        ("relic_ids", "relic_mask", int(MAX_RELIC_ID)),
+        ("map_ids", "map_mask", int(MAX_ROOM_ID)),
+    )
+
+    for ids_name, mask_name, vocab in id_specs:
+        ids_t = getattr(batch, ids_name, None)
+        mask_t = getattr(batch, mask_name, None)
+        if not isinstance(ids_t, torch.Tensor) or not isinstance(mask_t, torch.Tensor):
+            continue
+        mask_b = mask_t.to(torch.bool)
+        if int(mask_b.sum().item()) <= 0:
+            continue
+        sel = ids_t[mask_b]
+        if sel.numel() <= 0:
+            continue
+        t_min = int(sel.min().item())
+        t_max = int(sel.max().item())
+        if t_min < 0 or t_max >= int(vocab):
+            print("\n[FATAL ANOMALY DETECTED IN BATCH]")
+            print(f"Tensor: {ids_name} | Min: {t_min} | Max: {t_max} | Vocab: {vocab}")
+            payload: dict[str, Any] = {
+                "offender": ids_name,
+                "min": t_min,
+                "max": t_max,
+                "vocab": int(vocab),
+                "batch": {},
+            }
+            b = payload["batch"]
+            for f in fields(batch):
+                v = getattr(batch, f.name)
+                if isinstance(v, torch.Tensor):
+                    b[f.name] = v.detach().cpu()
+            torch.save(payload, "cursed_batch.pt")
+            raise ValueError(f"OOB data in {ids_name}")
 
     global_feats = batch.global_feats.to(device)
     hand_ids = batch.hand_ids.to(device)
