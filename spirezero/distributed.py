@@ -173,6 +173,10 @@ def learner_worker(
         getattr(learner_config, "load_scheduler_state", False) or learner_config.get("load_scheduler_state", False)
     )
 
+    load_optimizer_state = bool(
+        getattr(learner_config, "load_optimizer_state", False) or learner_config.get("load_optimizer_state", False)
+    )
+
     step = 0
 
     if checkpoint_path:
@@ -184,11 +188,13 @@ def learner_worker(
             if isinstance(ckpt, dict):
                 if isinstance(ckpt.get("model"), dict):
                     model.load_state_dict(ckpt["model"], strict=False)
-                if isinstance(ckpt.get("optimizer"), dict):
+                if load_optimizer_state and isinstance(ckpt.get("optimizer"), dict):
                     try:
                         optimizer.load_state_dict(ckpt["optimizer"])
                     except Exception:
                         pass
+                elif isinstance(ckpt.get("optimizer"), dict):
+                    print("[System] Loaded weights; skipping optimizer state")
                 for group in optimizer.param_groups:
                     group["lr"] = float(lr)
 
@@ -266,6 +272,7 @@ def learner_worker(
             writer.add_scalar("Loss/Total", float(losses.total), step)
             writer.add_scalar("Loss/Policy", float(losses.policy), step)
             writer.add_scalar("Loss/Value", float(losses.value), step)
+            writer.add_scalar("Policy/Entropy", float(getattr(losses, "entropy", 0.0)), step)
             writer.add_scalar("System/QueueSize", float(qsize), step)
             writer.add_scalar("System/Buffer_Size", float(len(buffer)), step)
             writer.add_scalar("System/LR", float(optimizer.param_groups[0]["lr"]), step)

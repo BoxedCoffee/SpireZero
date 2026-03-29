@@ -9,6 +9,7 @@ class Losses:
     total: float
     policy: float
     value: float
+    entropy: float = 0.0
 
 
 def make_scheduler(*, optimizer: Any, t_max: int = 2_500_000, eta_min: float = 1e-6) -> Any:
@@ -124,11 +125,21 @@ def train_step(*, network: Any, optimizer: Any, batch: Any, device: Any | None =
     value_loss = F.mse_loss(pred_v, target_z)
 
     target_pi = target_pi / target_pi.sum(dim=-1, keepdim=True).clamp(min=1e-8)
-    logp = F.log_softmax(pred_pi_logits, dim=-1)
-    per_sample = -(target_pi * logp).sum(dim=-1)
-    w = is_mcts.to(per_sample.dtype)
+    legal_mask = target_pi > 0
+    masked_logits = pred_pi_logits.masked_fill(~legal_mask, -1e9)
+    logp = F.log_softmax(masked_logits, dim=-1)
+    probs = F.softmax(masked_logits, dim=-1)
+
+    ce_per_sample = -(target_pi * logp).sum(dim=-1)
+    entropy_per_sample = -((probs * torch.log(probs + 1e-8)) * legal_mask.to(probs.dtype)).sum(dim=-1)
+
+    entropy_coef = 0.01
+    policy_per_sample = ce_per_sample - (entropy_coef * entropy_per_sample)
+
+    w = is_mcts.to(policy_per_sample.dtype)
     denom = w.sum().clamp(min=1.0)
-    policy_loss = (per_sample * w).sum() / denom
+    policy_loss = (policy_per_sample * w).sum() / denom
+    entropy = (entropy_per_sample * w).sum() / denom
 
     loss = policy_loss + (2.5 * value_loss)
     loss.backward()
@@ -138,6 +149,7 @@ def train_step(*, network: Any, optimizer: Any, batch: Any, device: Any | None =
         total=float(loss.detach().cpu().item()),
         policy=float(policy_loss.detach().cpu().item()),
         value=float(value_loss.detach().cpu().item()),
+        entropy=float(entropy.detach().cpu().item()),
     )
 
 

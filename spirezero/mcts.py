@@ -195,13 +195,13 @@ class NeuralMCTS:
         if node.is_terminal:
             value = 0.0
         else:
-            value = self._expand_and_evaluate(node)
+            value = self._expand_and_evaluate(node, add_dirichlet_noise=(node is root))
 
         for n in path:
             n.visit_count += 1
             n.value_sum += value
 
-    def _expand_and_evaluate(self, node: Node) -> float:
+    def _expand_and_evaluate(self, node: Node, *, add_dirichlet_noise: bool = False) -> float:
         if node.is_terminal:
             return 0.0
 
@@ -224,6 +224,18 @@ class NeuralMCTS:
         except Exception:
             priors = legal_mask.astype(np.float32)
             priors = priors / float(priors.sum())
+
+        if bool(add_dirichlet_noise):
+            legal = priors.nonzero()[0]
+            if int(legal.size) > 1:
+                alpha = 0.15
+                epsilon = 0.25
+                np_rng = np.random.default_rng(int(self._rng.randint(0, 2**32 - 1)))
+                noise = np_rng.dirichlet([alpha] * int(legal.size)).astype(np.float32)
+                priors[legal] = (1.0 - float(epsilon)) * priors[legal] + float(epsilon) * noise
+                s = float(priors.sum())
+                if s > 0.0:
+                    priors = priors / s
 
         for action in priors.nonzero()[0]:
             a = int(action)
