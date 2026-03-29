@@ -38,6 +38,7 @@ def main() -> None:
     parser.add_argument("--eta-min", type=float, default=1e-6)
     parser.add_argument("--load-scheduler-state", action="store_true")
     parser.add_argument("--load-optimizer-state", action="store_true")
+    parser.add_argument("--wipe-optimizer-state", action="store_true")
     parser.add_argument("--temperature-start", type=float, default=1.0)
     parser.add_argument("--temperature-end", type=float, default=0.2)
     parser.add_argument("--temperature-decay-versions", type=int, default=10_000)
@@ -105,7 +106,7 @@ def main() -> None:
         "cosine_tmax": int(args.cosine_tmax),
         "eta_min": float(args.eta_min),
         "load_scheduler_state": bool(args.load_scheduler_state),
-        "load_optimizer_state": bool(args.load_optimizer_state),
+        "load_optimizer_state": bool(args.load_optimizer_state) or (not bool(args.wipe_optimizer_state)),
         "temperature_start": float(args.temperature_start),
         "temperature_end": float(args.temperature_end),
         "temperature_decay_versions": int(args.temperature_decay_versions),

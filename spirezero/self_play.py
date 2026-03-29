@@ -95,7 +95,6 @@ def play_episode(
     map_mask = np.zeros((15,), dtype=np.bool_)
 
     episode: list[Transition] = []
-    step_rewards: list[float] = []
 
     obs = _obs_v1(env)
     prev_hp = int(obs.get("current_hp") or 0)
@@ -263,15 +262,6 @@ def play_episode(
         next_in_combat = isinstance(next_obs.get("combat_state"), dict)
         next_room_type = str(next_obs.get("room_type", "")).upper()
 
-        r = 0.0
-        if next_floor > prev_floor:
-            r += 0.1 * float(next_floor - prev_floor)
-        if prev_in_combat and (not next_in_combat) and prev_room_type == "ELITE":
-            r += 0.5
-        dmg = max(0, prev_hp - next_hp)
-        r -= 0.02 * float(dmg)
-        step_rewards.append(float(r))
-
         prev_hp = next_hp
         prev_floor = next_floor
         prev_in_combat = next_in_combat
@@ -286,16 +276,11 @@ def play_episode(
         terminal = -1.0 if st == "GAME_OVER" else 1.0
 
     if episode:
-        g_next = float(terminal)
         gamma = 0.99
-        for i in range(len(episode) - 1, -1, -1):
-            if i == len(episode) - 1:
-                g = float(terminal)
-            else:
-                r = step_rewards[i] if i < len(step_rewards) else 0.0
-                g = float(r) + gamma * g_next
-            episode[i].reward = float(g)
-            g_next = float(g)
+        z = float(terminal)
+        for i in range(len(episode)):
+            dist = (len(episode) - 1) - i
+            episode[i].reward = float((gamma ** dist) * z)
 
     st = str(obs.get("screen_type", "")).upper()
     floor = float(int(obs.get("floor") or 0))
