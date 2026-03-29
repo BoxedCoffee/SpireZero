@@ -27,6 +27,7 @@ def main() -> None:
     parser.add_argument("--queue-mult", type=int, default=2)
     parser.add_argument("--batch-size", type=int, default=256)
     parser.add_argument("--buffer-size", type=int, default=50_000)
+    parser.add_argument("--min-buffer-size", type=int, default=5000)
     parser.add_argument("--publish-every", type=int, default=10)
     parser.add_argument("--profile-time", type=float, default=0.0)
     parser.add_argument("--checkpoint-every", type=int, default=500)
@@ -95,6 +96,7 @@ def main() -> None:
         "batch_size": int(args.batch_size),
         "lr": float(args.lr),
         "buffer_size": int(args.buffer_size),
+        "min_buffer_size": int(args.min_buffer_size),
         "publish_every": int(args.publish_every),
         "profile_time": float(args.profile_time),
         "checkpoint_every": int(args.checkpoint_every),
