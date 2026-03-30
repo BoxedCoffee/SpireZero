@@ -61,7 +61,7 @@ def actor_worker(
     from spirezero.lightspeed_env import LightspeedSimEnv
     from spirezero.network import PolicyValueNet
     from spirezero.self_play import play_episode
-    from spirezero.self_play_combat import play_combat_episode
+    from spirezero.self_play_mcts_combat import play_combat_episode
 
     env = LightspeedSimEnv()
     local_net = PolicyValueNet()

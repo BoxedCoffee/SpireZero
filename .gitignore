@@ -18,6 +18,9 @@ logs/
 checkpoints/
 rollouts/
 runs/
+curriculum/
+.claude/
+CLAUDE.md
 fixtures/
 trajectories/
 GOG/

@@ -173,11 +173,14 @@ class PolicyValueNet(nn.Module):
             torch.zeros_like(hand_ids, dtype=torch.long),
         ).clamp(min=0, max=MAX_CARD_ID - 1)
 
-        hand_x = torch.cat(
-            [self.hand_id_embed(hand_ids_safe), self.hand_feat_proj(hand_feats)],
-            dim=-1,
-        )
+        hand_x = torch.cat([self.hand_id_embed(hand_ids_safe), self.hand_feat_proj(hand_feats)], dim=-1)
         hand_pad = ~hand_mask.to(torch.bool)
+        all_hand_pad = hand_pad.all(dim=1)
+        if bool(all_hand_pad.any()):
+            hand_pad = hand_pad.clone()
+            hand_pad[all_hand_pad, 0] = False
+            hand_x = hand_x.clone()
+            hand_x[all_hand_pad, 0] = 0.0
         hand_x = self.hand_encoder(hand_x, src_key_padding_mask=hand_pad)
 
         hand_w = hand_mask.to(hand_x.dtype).unsqueeze(-1)
@@ -191,14 +194,14 @@ class PolicyValueNet(nn.Module):
             torch.zeros_like(monster_ids, dtype=torch.long),
         ).clamp(min=0, max=MAX_MONSTER_ID - 1)
 
-        monster_x = torch.cat(
-            [
-                self.monster_id_embed(monster_ids_safe),
-                self.monster_feat_proj(monster_feats),
-            ],
-            dim=-1,
-        )
+        monster_x = torch.cat([self.monster_id_embed(monster_ids_safe), self.monster_feat_proj(monster_feats)], dim=-1)
         monster_pad = ~monster_mask.to(torch.bool)
+        all_monster_pad = monster_pad.all(dim=1)
+        if bool(all_monster_pad.any()):
+            monster_pad = monster_pad.clone()
+            monster_pad[all_monster_pad, 0] = False
+            monster_x = monster_x.clone()
+            monster_x[all_monster_pad, 0] = 0.0
         monster_x = self.monster_encoder(monster_x, src_key_padding_mask=monster_pad)
 
         monster_w = monster_mask.to(monster_x.dtype).unsqueeze(-1)
