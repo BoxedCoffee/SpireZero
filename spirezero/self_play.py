@@ -28,6 +28,8 @@ class MCTSConfig:
     value_mix_start: float = 0.7
     value_mix_end: float = 0.3
     value_mix_decay_versions: int = 50_000
+    curriculum_dir: str = ""
+    curriculum_tier: str = ""
 
 
 def _pi_from_visits(root: Any, *, temperature: float) -> np.ndarray:

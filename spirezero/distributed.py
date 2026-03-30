@@ -61,6 +61,7 @@ def actor_worker(
     from spirezero.lightspeed_env import LightspeedSimEnv
     from spirezero.network import PolicyValueNet
     from spirezero.self_play import play_episode
+    from spirezero.self_play_combat import play_combat_episode
 
     env = LightspeedSimEnv()
     local_net = PolicyValueNet()
@@ -97,7 +98,18 @@ def actor_worker(
             pass
 
         try:
-            episode, metrics = play_episode(env, cfg, local_net)
+            curriculum_dir = str(getattr(cfg, "curriculum_dir", "") or "")
+            curriculum_tier = str(getattr(cfg, "curriculum_tier", "") or "")
+            if curriculum_dir and curriculum_tier:
+                episode, metrics = play_combat_episode(
+                    env,
+                    cfg,
+                    local_net,
+                    curriculum_dir=curriculum_dir,
+                    curriculum_tier=curriculum_tier,
+                )
+            else:
+                episode, metrics = play_episode(env, cfg, local_net)
         except Exception:
             continue
 

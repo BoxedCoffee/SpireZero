@@ -45,6 +45,8 @@ def main() -> None:
     parser.add_argument("--lr", type=float, default=1e-4)
     parser.add_argument("--num-simulations", type=int, default=100)
     parser.add_argument("--max-steps", type=int, default=50)
+    parser.add_argument("--curriculum-dir", type=str, default="")
+    parser.add_argument("--curriculum-tier", type=str, default="")
     args = parser.parse_args()
 
     if bool(args.single_thread_bench):
@@ -118,6 +120,8 @@ def main() -> None:
         max_steps=int(args.max_steps),
         sample_actions=True,
         seed=0,
+        curriculum_dir=str(args.curriculum_dir),
+        curriculum_tier=str(args.curriculum_tier),
     )
 
     actors: list[mp.Process] = []
