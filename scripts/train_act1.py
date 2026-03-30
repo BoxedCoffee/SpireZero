@@ -115,6 +115,7 @@ def _worker_fn(
     char_class: str,
     ascension: int,
     max_steps: int,
+    seed_offset: int,
 ) -> None:
     """
     Persistent worker process.  Runs Act 1 episodes with the latest shared
@@ -135,7 +136,7 @@ def _worker_fn(
     model.eval()
 
     last_seen_version = -1
-    seed_base = worker_id * 200_000
+    seed_base = worker_id * 200_000 + int(seed_offset)
     local_seed = seed_base
 
     while not stop_flag.value:
@@ -261,7 +262,14 @@ def _ppo_update_act1(
     import random
 
     cfg = learner.cfg
-    total_losses = {"policy": 0.0, "value": 0.0, "entropy": 0.0, "total": 0.0}
+    total_losses = {
+        "policy": 0.0,
+        "value": 0.0,
+        "entropy": 0.0,
+        "total": 0.0,
+        "approx_kl": 0.0,
+        "clip_frac": 0.0,
+    }
     update_count = 0
 
     learner.model.train()
@@ -299,6 +307,8 @@ def _ppo_update_act1(
 
             log_ratio = (new_lp - mb_old_lp).clamp(-10.0, 10.0)
             ratio = torch.exp(log_ratio)
+            clip_mask = (ratio > (1 + cfg.clip_eps)) | (ratio < (1 - cfg.clip_eps))
+            clip_frac = clip_mask.to(torch.float32).mean()
             surr1 = ratio * mb_adv
             surr2 = torch.clamp(ratio, 1 - cfg.clip_eps, 1 + cfg.clip_eps) * mb_adv
             policy_loss = -torch.min(surr1, surr2).mean()
@@ -329,6 +339,8 @@ def _ppo_update_act1(
             total_losses["value"] += value_loss.item()
             total_losses["entropy"] += entropy.item()
             total_losses["total"] += loss.item()
+            total_losses["approx_kl"] += (mb_old_lp - new_lp).mean().item()
+            total_losses["clip_frac"] += clip_frac.item()
             update_count += 1
 
     if update_count > 0:
@@ -363,6 +375,11 @@ def main() -> None:
     ap.add_argument("--save-every", type=int, default=500)
     ap.add_argument("--lr", type=float, default=1e-4,
                     help="Lower LR than combat (longer horizon, finer signal)")
+    ap.add_argument("--clip-eps", type=float, default=0.2)
+    ap.add_argument("--c-entropy", type=float, default=0.01)
+    ap.add_argument("--c-value", type=float, default=0.5)
+    ap.add_argument("--epochs", type=int, default=2)
+    ap.add_argument("--minibatch", type=int, default=128)
     ap.add_argument("--gamma", type=float, default=0.99)
     ap.add_argument("--lam", type=float, default=0.97)
     ap.add_argument("--boss-kill-gate", type=float, default=0.10,
@@ -375,9 +392,12 @@ def main() -> None:
     # Model and learner
     ppo_cfg = PPOConfig(
         lr=args.lr,
+        clip_eps=float(args.clip_eps),
+        c_entropy=float(args.c_entropy),
+        c_value=float(args.c_value),
         c_bc_max=0.0,        # BC disabled — combat is already trained
-        epochs_per_batch=2,  # less aggressive for long-horizon episodes
-        minibatch_size=128,
+        epochs_per_batch=int(args.epochs),
+        minibatch_size=int(args.minibatch),
         gamma=args.gamma,
         lam=args.lam,
         win_rate_window=200, # larger window for noisier Act 1 outcomes
@@ -397,6 +417,11 @@ def main() -> None:
             ckpt = torch.load(init_path, map_location="cpu", weights_only=False)
             model.load_state_dict(ckpt["model_state"])
             log(f"Initialised weights from {init_path}")
+            if not args.checkpoint and isinstance(ckpt, dict) and "episode" in ckpt:
+                try:
+                    start_episode = int(ckpt["episode"])
+                except Exception:
+                    pass
         else:
             log(f"WARNING: --init-from path not found: {init_path}")
 
@@ -419,8 +444,12 @@ def main() -> None:
             model.load_state_dict(ckpt["model_state"])
             log(f"Auto-loaded weights from {default_init}")
 
-    log(f"PPO config: lr={ppo_cfg.lr} epochs={ppo_cfg.epochs_per_batch} "
-        f"minibatch={ppo_cfg.minibatch_size} gamma={ppo_cfg.gamma} lam={ppo_cfg.lam}")
+    log(
+        f"PPO config: lr={ppo_cfg.lr} clip_eps={ppo_cfg.clip_eps} "
+        f"c_entropy={ppo_cfg.c_entropy} c_value={ppo_cfg.c_value} "
+        f"epochs={ppo_cfg.epochs_per_batch} minibatch={ppo_cfg.minibatch_size} "
+        f"gamma={ppo_cfg.gamma} lam={ppo_cfg.lam}"
+    )
     log(f"Episodes per update: {args.episodes_per_update}")
     log(f"Boss kill gate: {args.boss_kill_gate:.0%}")
     log("")
@@ -443,12 +472,14 @@ def main() -> None:
         episode_queue: mp.Queue = mp.Queue(maxsize=args.num_workers * 20)
 
         workers = []
+        seed_offset = int(start_episode) * 7 + 42
         for wid in range(args.num_workers):
             p = mp.Process(
                 target=_worker_fn,
                 args=(
                     wid, shared_state, version_counter, stop_flag,
                     episode_queue, args.char_class, args.ascension, args.max_steps,
+                    seed_offset,
                 ),
                 daemon=True,
             )
@@ -571,6 +602,9 @@ def _log_and_checkpoint(
             f"loss={losses.get('total', 0):.4f} "
             f"policy={losses.get('policy', 0):.4f} "
             f"value={losses.get('value', 0):.4f} "
+            f"ent={losses.get('entropy', 0):.3f} "
+            f"kl={losses.get('approx_kl', 0):.4f} "
+            f"clip={losses.get('clip_frac', 0):.2f} "
             f"eps/s={eps_per_sec:.1f}"
         )
 
