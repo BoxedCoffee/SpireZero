@@ -1576,6 +1576,57 @@ public:
         battle_card_confirm_up_ = bridge.value("battle_card_confirm_up", false);
     }
 
+    void write_card_reward_into(
+        py::array_t<std::int32_t> card_ids,
+        py::array_t<bool> card_mask
+    ) {
+        sync_battle_state();
+
+        if (card_ids.ndim() != 1 || card_ids.shape(0) != kMaxCardReward) {
+            throw std::invalid_argument("card_ids must be int32[5]");
+        }
+        if (card_mask.ndim() != 1 || card_mask.shape(0) != kMaxCardReward) {
+            throw std::invalid_argument("card_mask must be bool[5]");
+        }
+
+        auto ids = card_ids.mutable_unchecked<1>();
+        auto m = card_mask.mutable_unchecked<1>();
+        for (int i = 0; i < kMaxCardReward; ++i) {
+            ids(i) = 0;
+            m(i) = false;
+        }
+
+        if (bc_ && gc_.screenState == sts::ScreenState::BATTLE && bc_->inputState == sts::InputState::CARD_SELECT) {
+            if (bc_->cardSelectInfo.cardSelectTask == sts::CardSelectTask::DISCOVERY) {
+                std::array<std::pair<std::string, int>, 3> order;
+                for (int i = 0; i < 3; ++i) {
+                    order[i] = {sts::getCardStringId(bc_->cardSelectInfo.discovery_Cards()[i]), i};
+                }
+                std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+                for (int i = 0; i < 3; ++i) {
+                    const int idx = order[i].second;
+                    ids(i) = static_cast<std::int32_t>(bc_->cardSelectInfo.discovery_Cards()[idx]);
+                    m(i) = true;
+                }
+                return;
+            }
+        }
+
+        if (!card_reward_open_) {
+            return;
+        }
+        if (card_reward_group_idx_ < 0 || card_reward_group_idx_ >= gc_.info.rewardsContainer.cardRewardCount) {
+            return;
+        }
+
+        const auto& reward = gc_.info.rewardsContainer.cardRewards[card_reward_group_idx_];
+        const int n = std::min(static_cast<int>(reward.size()), kMaxCardReward);
+        for (int i = 0; i < n; ++i) {
+            ids(i) = static_cast<std::int32_t>(reward[i].id);
+            m(i) = true;
+        }
+    }
+
     void write_state_v1_into(
         py::array_t<float> global_feats,
         py::array_t<std::int32_t> hand_ids,
@@ -2959,6 +3010,12 @@ PYBIND11_MODULE(lightspeed_core, m) {
         .def("load_combat_state", &Simulator::load_combat_state, py::arg("snapshot_json"))
         .def("save_state_to_bytes", &Simulator::save_state_to_bytes)
         .def("load_state_from_bytes", &Simulator::load_state_from_bytes, py::arg("snapshot_bytes"))
+        .def(
+            "write_card_reward_into",
+            &Simulator::write_card_reward_into,
+            py::arg("card_ids"),
+            py::arg("card_mask")
+        )
         .def(
             "write_state_v1_into",
             &Simulator::write_state_v1_into,

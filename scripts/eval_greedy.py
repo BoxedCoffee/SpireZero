@@ -59,6 +59,8 @@ def _greedy_action(
     map_feats: np.ndarray,
     map_mask: np.ndarray,
     legal_mask: np.ndarray,
+    reward_card_ids: np.ndarray,
+    reward_card_mask: np.ndarray,
 ) -> int:
     if env._sim is None:
         raise RuntimeError("env._sim is None")
@@ -74,6 +76,12 @@ def _greedy_action(
         map_feats,
         map_mask,
     )
+
+    try:
+        env._sim.write_card_reward_into(reward_card_ids, reward_card_mask)
+    except Exception:
+        reward_card_ids.fill(0)
+        reward_card_mask.fill(False)
 
     with torch.no_grad():
         logits_t, _ = model(
@@ -93,6 +101,8 @@ def _greedy_action(
             map_ids=torch.from_numpy(map_ids).unsqueeze(0).to(device),
             map_feats=torch.from_numpy(map_feats).unsqueeze(0).to(device),
             map_mask=torch.from_numpy(map_mask).unsqueeze(0).to(device),
+            reward_card_ids=torch.from_numpy(reward_card_ids.astype(np.int64)).unsqueeze(0).to(device),
+            reward_card_mask=torch.from_numpy(reward_card_mask).unsqueeze(0).to(device),
         )
 
     mask_t = torch.from_numpy(legal_mask).to(device)
@@ -126,6 +136,9 @@ def run_episode(
     map_ids = np.zeros((15,), dtype=np.int32)
     map_feats = np.zeros((15, 3), dtype=np.float32)
     map_mask = np.zeros((15,), dtype=np.bool_)
+
+    reward_card_ids = np.zeros((5,), dtype=np.int32)
+    reward_card_mask = np.zeros((5,), dtype=np.bool_)
 
     t0 = time.perf_counter()
 
@@ -346,11 +359,16 @@ def run_episode(
             map_feats=map_feats,
             map_mask=map_mask,
             legal_mask=legal_mask,
+            reward_card_ids=reward_card_ids,
+            reward_card_mask=reward_card_mask,
         )
 
         dump_trace(action_index=action, decoded=decode_action(action), legal_count=int(legal_mask.sum()))
 
-        env.step_tensor_v1(int(action))
+        try:
+            env.step_tensor_v1(int(action))
+        except Exception:
+            env.step_tensor_v1(int(legal[0]))
         obs = env._to_obs_v1(env._sim.get_state_dict() if env._sim is not None else {})
         steps += 1
 

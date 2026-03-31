@@ -13,6 +13,10 @@ except ImportError as e:  # pragma: no cover
 
 
 ACTION_SPACE_SIZE: Final[int] = DEFAULT_ACTION_SPACE_CONFIG.size
+CARD_REWARD_OFFSET: Final[int] = DEFAULT_ACTION_SPACE_CONFIG.card_reward_offset
+MAX_CARD_REWARD: Final[int] = DEFAULT_ACTION_SPACE_CONFIG.max_card_reward
+CARD_REWARD_SKIP_INDEX: Final[int] = DEFAULT_ACTION_SPACE_CONFIG.card_reward_skip_index
+CARD_REWARD_BOWL_INDEX: Final[int] = DEFAULT_ACTION_SPACE_CONFIG.card_reward_bowl_index
 
 
 def _count_enum_members(header_path: Path, enum_name: str) -> int:
@@ -115,7 +119,7 @@ class PolicyValueNet(nn.Module):
             batch_first=True,
             activation="gelu",
         )
-        self.deck_id_embed = nn.Embedding(MAX_CARD_ID, id_embed_dim)
+        self.deck_id_embed = self.hand_id_embed
         self.deck_feat_proj = nn.Linear(4, id_embed_dim)
         self.deck_encoder = nn.TransformerEncoder(deck_enc_layer, num_layers=max(1, num_layers), enable_nested_tensor=False)
         self.deck_pool_proj = nn.Sequential(nn.Linear(d_model, 128), nn.GELU())
@@ -145,6 +149,28 @@ class PolicyValueNet(nn.Module):
             nn.Tanh(),
         )
 
+        self.reward_pick_head = nn.Sequential(
+            nn.Linear(ctx_dim + id_embed_dim, mlp_hidden),
+            nn.GELU(),
+            nn.Linear(mlp_hidden, 1),
+        )
+        self.reward_skip_head = nn.Sequential(
+            nn.Linear(ctx_dim + id_embed_dim, mlp_hidden),
+            nn.GELU(),
+            nn.Linear(mlp_hidden, 1),
+        )
+        self.reward_bowl_head = nn.Sequential(
+            nn.Linear(ctx_dim + id_embed_dim, mlp_hidden),
+            nn.GELU(),
+            nn.Linear(mlp_hidden, 1),
+        )
+
+        for head in (self.reward_pick_head, self.reward_skip_head, self.reward_bowl_head):
+            last = head[-1]
+            if isinstance(last, nn.Linear):
+                nn.init.zeros_(last.weight)
+                nn.init.zeros_(last.bias)
+
     def forward(
         self,
         *,
@@ -164,6 +190,8 @@ class PolicyValueNet(nn.Module):
         map_ids: torch.Tensor,
         map_feats: torch.Tensor,
         map_mask: torch.Tensor,
+        reward_card_ids: torch.Tensor | None = None,
+        reward_card_mask: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         global_x = self.global_proj(global_feats)
 
@@ -249,5 +277,28 @@ class PolicyValueNet(nn.Module):
         ctx = torch.cat([hand_pool, monster_pool, global_x, deck_pool, relic_pool, map_pool], dim=-1)
 
         policy_logits = self.policy_head(ctx)
+
+        if reward_card_ids is not None and reward_card_mask is not None:
+            if reward_card_ids.dim() == 2 and reward_card_mask.dim() == 2 and reward_card_ids.shape[1] == MAX_CARD_REWARD:
+                mask = reward_card_mask.to(torch.bool)
+                ids_safe = torch.where(mask, reward_card_ids.to(torch.long), torch.zeros_like(reward_card_ids, dtype=torch.long))
+                ids_safe = ids_safe.clamp(min=0, max=MAX_CARD_ID - 1)
+
+                opt = self.hand_id_embed(ids_safe)
+                w = mask.to(opt.dtype).unsqueeze(-1)
+                denom = w.sum(dim=1).clamp(min=1.0)
+                pooled = (opt * w).sum(dim=1) / denom
+
+                ctx_e = ctx.unsqueeze(1).expand(-1, MAX_CARD_REWARD, -1)
+                pick_in = torch.cat([ctx_e, opt], dim=-1)
+                pick_logits = self.reward_pick_head(pick_in).squeeze(-1)
+                pick_logits = pick_logits.masked_fill(~mask, -1e9)
+
+                policy_logits = policy_logits.clone()
+                policy_logits[:, CARD_REWARD_OFFSET : CARD_REWARD_OFFSET + MAX_CARD_REWARD] = pick_logits
+
+                skip_in = torch.cat([ctx, pooled], dim=-1)
+                policy_logits[:, CARD_REWARD_SKIP_INDEX] = self.reward_skip_head(skip_in).squeeze(-1)
+                policy_logits[:, CARD_REWARD_BOWL_INDEX] = self.reward_bowl_head(skip_in).squeeze(-1)
         value = self.value_head(ctx)
         return policy_logits, value

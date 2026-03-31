@@ -74,6 +74,8 @@ def _alloc_v2_bufs() -> dict[str, np.ndarray]:
         "map_ids":     np.zeros((15,),     dtype=np.int32),
         "map_feats":   np.zeros((15, 3),   dtype=np.float32),
         "map_mask":    np.zeros((15,),     dtype=np.bool_),
+        "reward_card_ids": np.zeros((5,), dtype=np.int32),
+        "reward_card_mask": np.zeros((5,), dtype=np.bool_),
     }
 
 
@@ -83,6 +85,11 @@ def _fill_v2(env: Any, v2: dict[str, np.ndarray]) -> None:
         v2["relic_ids"], v2["relic_feats"], v2["relic_mask"],
         v2["map_ids"], v2["map_feats"], v2["map_mask"],
     )
+    try:
+        env._sim.write_card_reward_into(v2["reward_card_ids"], v2["reward_card_mask"])
+    except Exception:
+        v2["reward_card_ids"].fill(0)
+        v2["reward_card_mask"].fill(False)
 
 
 def _build_tensors(env: Any, v2: dict[str, np.ndarray], device: torch.device) -> dict[str, torch.Tensor]:
@@ -117,6 +124,8 @@ def _build_tensors(env: Any, v2: dict[str, np.ndarray], device: torch.device) ->
         "map_ids":       _t(v2["map_ids"]),
         "map_feats":     _t(v2["map_feats"]),
         "map_mask":      _t(v2["map_mask"]),
+        "reward_card_ids": _t(v2["reward_card_ids"]),
+        "reward_card_mask": _t(v2["reward_card_mask"]),
     }
 
 
