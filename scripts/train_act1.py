@@ -360,6 +360,8 @@ def main() -> None:
     ap.add_argument("--num-workers", type=int, default=4,
                     help="Parallel episode workers (0 = single-process)")
     ap.add_argument("--episodes-per-update", type=int, default=32)
+    ap.add_argument("--queue-mult", type=int, default=20,
+                    help="Episode queue maxsize = num_workers * queue_mult")
     ap.add_argument("--max-episodes", type=int, default=100_000)
     ap.add_argument("--max-steps", type=int, default=1200,
                     help="Max steps per episode before truncation")
@@ -415,7 +417,11 @@ def main() -> None:
         init_path = Path(args.init_from)
         if init_path.exists():
             ckpt = torch.load(init_path, map_location="cpu", weights_only=False)
-            model.load_state_dict(ckpt["model_state"])
+            missing, unexpected = model.load_state_dict(ckpt["model_state"], strict=False)
+            if missing:
+                log(f"  New keys initialised from scratch: {missing}")
+            if unexpected:
+                log(f"  Unexpected keys ignored: {unexpected}")
             log(f"Initialised weights from {init_path}")
             if not args.checkpoint and isinstance(ckpt, dict) and "episode" in ckpt:
                 try:
@@ -469,7 +475,7 @@ def main() -> None:
         copy_weights_to_shared(model, shared_state)
         version_counter = mp.Value("i", 0)
         stop_flag = mp.Value("i", 0)
-        episode_queue: mp.Queue = mp.Queue(maxsize=args.num_workers * 20)
+        episode_queue: mp.Queue = mp.Queue(maxsize=max(1, int(args.num_workers) * int(args.queue_mult)))
 
         workers = []
         seed_offset = int(start_episode) * 7 + 42
