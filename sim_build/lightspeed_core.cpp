@@ -2180,6 +2180,15 @@ private:
         const int rel = action_index - kCardRewardOffset;
 
         if (rel == kMaxCardReward) {
+            const sts::search::GameAction a(
+                sts::search::GameAction::RewardsActionType::CARD,
+                card_reward_group_idx_,
+                5
+            );
+            if (!a.isValidAction(gc_)) {
+                throw std::runtime_error("invalid card reward skip");
+            }
+            a.execute(gc_);
             card_reward_open_ = false;
             card_reward_group_idx_ = -1;
             return;
