@@ -1245,6 +1245,10 @@ public:
     py::dict get_state_dict() {
         sync_battle_state();
 
+        if (gc_.screenState == sts::ScreenState::REWARDS && !card_reward_open_) {
+            auto_loot_combat_rewards();
+        }
+
         py::dict d;
 
         if (gc_.screenState == sts::ScreenState::BATTLE && bc_ && bc_->inputState == sts::InputState::CARD_SELECT) {
@@ -1957,6 +1961,36 @@ public:
     }
 
 private:
+    void auto_loot_combat_rewards() {
+        const bool sozu_active = gc_.hasRelic(sts::RelicId::SOZU);
+
+        while (gc_.info.rewardsContainer.goldRewardCount > 0) {
+            const sts::search::GameAction a(sts::search::GameAction::RewardsActionType::GOLD, 0);
+            if (!a.isValidAction(gc_)) {
+                break;
+            }
+            a.execute(gc_);
+        }
+
+        if (!sozu_active) {
+            while (gc_.info.rewardsContainer.potionCount > 0) {
+                const sts::search::GameAction a(sts::search::GameAction::RewardsActionType::POTION, 0);
+                if (!a.isValidAction(gc_)) {
+                    break;
+                }
+                a.execute(gc_);
+            }
+        }
+
+        while (gc_.info.rewardsContainer.relicCount > 0) {
+            const sts::search::GameAction a(sts::search::GameAction::RewardsActionType::RELIC, 0);
+            if (!a.isValidAction(gc_)) {
+                break;
+            }
+            a.execute(gc_);
+        }
+    }
+
     sts::GameContext gc_;
     std::unique_ptr<sts::BattleContext> bc_;
     bool card_reward_open_ = false;

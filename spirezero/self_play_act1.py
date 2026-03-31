@@ -32,7 +32,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from spirezero.action_mask import get_legal_action_mask
+from spirezero.action_mask import DEFAULT_ACTION_SPACE_CONFIG, get_legal_action_mask
 from spirezero.self_play_combat import Transition, compute_gae_returns
 
 JsonDict = dict[str, Any]
@@ -42,6 +42,9 @@ MAX_STEPS_DEFAULT: int = 1200
 
 HP_PENALTY_COEFF: float = 0.005
 FLOOR_REWARD_PER_FLOOR: float = 0.5 / float(ACT1_FLOOR_LIMIT)
+
+CARD_REWARD_OPEN_BONUS: float = 0.01
+CARD_REWARD_PICK_BONUS: float = 0.02
 
 
 @dataclass
@@ -236,6 +239,20 @@ def play_act1_episode(
             except Exception:
                 break
 
+        bonus = 0.0
+        screen_type = str(obs.get("screen_type", "NONE")).upper()
+        if screen_type == "COMBAT_REWARD":
+            rel = int(action) - int(DEFAULT_ACTION_SPACE_CONFIG.combat_reward_offset)
+            rewards = (obs.get("screen_state") or {}).get("rewards") or []
+            if 0 <= rel < len(rewards) and isinstance(rewards[rel], dict):
+                if str(rewards[rel].get("reward_type", "")).upper() == "CARD":
+                    bonus += float(CARD_REWARD_OPEN_BONUS)
+        elif screen_type == "CARD_REWARD":
+            rel = int(action) - int(DEFAULT_ACTION_SPACE_CONFIG.card_reward_offset)
+            cards = (obs.get("screen_state") or {}).get("cards") or []
+            if 0 <= rel < len(cards):
+                bonus += float(CARD_REWARD_PICK_BONUS)
+
         next_obs = _obs_v1(env)
         next_hp = int(next_obs.get("current_hp") or 0)
         next_floor = int(next_obs.get("floor") or floor_before)
@@ -253,14 +270,14 @@ def play_act1_episode(
         next_screen = str(next_obs.get("screen_type", "NONE")).upper()
         next_floor_val = int(next_obs.get("floor") or next_floor)
         if next_screen == "GAME_OVER" or next_hp <= 0:
-            reward = shaped
+            reward = shaped + bonus
             done = True
         elif env.is_terminal(next_obs) or next_floor_val >= ACT1_FLOOR_LIMIT:
-            reward = shaped + 1.0
+            reward = shaped + bonus + 1.0
             done = True
             episode.act1_complete = True
         else:
-            reward = shaped
+            reward = shaped + bonus
             done = False
 
         episode.transitions.append(Transition(
