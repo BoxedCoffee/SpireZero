@@ -32,9 +32,11 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 repo_root = Path(__file__).resolve().parents[1]
@@ -61,6 +63,152 @@ from spirezero.self_play_combat import CombatEpisode, Transition
 
 def log(msg: str) -> None:
     print(f"[{time.strftime('%H:%M:%S')}] {msg}", flush=True)
+
+
+def _append_jsonl(path: Path, row: dict[str, object]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+
+def _load_eval_seeds(path: str) -> list[int]:
+    p = Path(path)
+    if not p.exists():
+        raise FileNotFoundError(str(p))
+    if p.suffix.lower() == ".json":
+        data = json.loads(p.read_text(encoding="utf-8"))
+        if not isinstance(data, list):
+            raise ValueError("eval seeds json must be a list")
+        out: list[int] = []
+        for x in data:
+            if isinstance(x, int):
+                out.append(int(x))
+            elif isinstance(x, str) and x.strip():
+                out.append(int(x.strip()))
+        return out
+
+    out: list[int] = []
+    for line in p.read_text(encoding="utf-8").splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        out.append(int(s))
+    return out
+
+
+def _greedy_eval(
+    *,
+    model: torch.nn.Module,
+    device: torch.device,
+    seeds: list[int],
+    char_class: str,
+    ascension: int,
+    max_steps: int,
+) -> dict[str, float]:
+    from spirezero.action_mask import get_legal_action_mask
+    from spirezero.lightspeed_env import LightspeedSimEnv
+
+    env = LightspeedSimEnv()
+    deck_ids = np.zeros((100,), dtype=np.int32)
+    deck_feats = np.zeros((100, 4), dtype=np.float32)
+    deck_mask = np.zeros((100,), dtype=np.bool_)
+    relic_ids = np.zeros((50,), dtype=np.int32)
+    relic_feats = np.zeros((50, 2), dtype=np.float32)
+    relic_mask = np.zeros((50,), dtype=np.bool_)
+    map_ids = np.zeros((15,), dtype=np.int32)
+    map_feats = np.zeros((15, 3), dtype=np.float32)
+    map_mask = np.zeros((15,), dtype=np.bool_)
+    reward_card_ids = np.zeros((5,), dtype=np.int32)
+    reward_card_mask = np.zeros((5,), dtype=np.bool_)
+
+    def _t(arr: np.ndarray) -> torch.Tensor:
+        a = arr
+        if a.dtype == np.int32:
+            a = a.astype(np.int64)
+        return torch.from_numpy(a).unsqueeze(0).to(device)
+
+    floors: list[int] = []
+    steps_list: list[int] = []
+    boss_kills = 0
+
+    was_training = model.training
+    model.eval()
+    try:
+        for seed in seeds:
+            env.reset_tensor_v1(seed=int(seed), character_class=str(char_class), ascension=int(ascension))
+            steps = 0
+            while steps < int(max_steps):
+                obs = env._to_obs_v1(env._sim.get_state_dict() if env._sim is not None else {})
+                screen = str(obs.get("screen_type", "NONE")).upper()
+                hp = int(obs.get("current_hp") or 0)
+                floor = int(obs.get("floor") or 0)
+                if screen == "GAME_OVER" or hp <= 0:
+                    break
+                if floor >= 17:
+                    boss_kills += 1
+                    break
+
+                legal_mask = get_legal_action_mask(obs)
+                if not bool(np.any(legal_mask)):
+                    break
+
+                env._sim.write_state_v2_into(
+                    deck_ids, deck_feats, deck_mask,
+                    relic_ids, relic_feats, relic_mask,
+                    map_ids, map_feats, map_mask,
+                )
+                try:
+                    env._sim.write_card_reward_into(reward_card_ids, reward_card_mask)
+                except Exception:
+                    reward_card_ids.fill(0)
+                    reward_card_mask.fill(False)
+
+                tensors = {
+                    "global_feats": _t(env._tensor_global_feats),
+                    "hand_ids": _t(env._tensor_hand_ids),
+                    "hand_feats": _t(env._tensor_hand_feats),
+                    "hand_mask": _t(env._tensor_hand_mask),
+                    "monster_ids": _t(env._tensor_monster_ids),
+                    "monster_feats": _t(env._tensor_monster_feats),
+                    "monster_mask": _t(env._tensor_monster_mask),
+                    "deck_ids": _t(deck_ids),
+                    "deck_feats": _t(deck_feats),
+                    "deck_mask": _t(deck_mask),
+                    "relic_ids": _t(relic_ids),
+                    "relic_feats": _t(relic_feats),
+                    "relic_mask": _t(relic_mask),
+                    "map_ids": _t(map_ids),
+                    "map_feats": _t(map_feats),
+                    "map_mask": _t(map_mask),
+                    "reward_card_ids": _t(reward_card_ids),
+                    "reward_card_mask": _t(reward_card_mask),
+                }
+                with torch.no_grad():
+                    policy_logits, _ = model(**tensors)
+
+                logits = policy_logits.squeeze(0)
+                logits = torch.nan_to_num(logits, nan=0.0, posinf=10.0, neginf=-10.0)
+                mask_t = torch.from_numpy(legal_mask).to(device)
+                logits = logits.masked_fill(~mask_t, float("-inf"))
+                action = int(torch.argmax(logits).item())
+
+                env.step_tensor_v1(action)
+                steps += 1
+
+            final_obs = env._to_obs_v1(env._sim.get_state_dict() if env._sim is not None else {})
+            floors.append(int(final_obs.get("floor") or 0))
+            steps_list.append(int(steps))
+
+    finally:
+        model.train(was_training)
+
+    n = max(len(floors), 1)
+    return {
+        "eval_floor_mean": float(np.mean(floors)) if floors else 0.0,
+        "eval_floor_max": float(max(floors)) if floors else 0.0,
+        "eval_steps_mean": float(np.mean(steps_list)) if steps_list else 0.0,
+        "eval_boss_kill_rate": float(boss_kills) / float(n),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -375,6 +523,12 @@ def main() -> None:
                          "(e.g. combat_final.pt)")
     ap.add_argument("--log-every", type=int, default=100)
     ap.add_argument("--save-every", type=int, default=500)
+    ap.add_argument("--metrics-jsonl", type=str, default="metrics.jsonl")
+    ap.add_argument("--eval-every", type=int, default=0,
+                    help="Run greedy eval every N episodes (0 = disabled)")
+    ap.add_argument("--eval-seeds", type=str, default=None,
+                    help="Path to fixed eval seeds (json list or newline-separated)")
+    ap.add_argument("--eval-episodes", type=int, default=20)
     ap.add_argument("--lr", type=float, default=1e-4,
                     help="Lower LR than combat (longer horizon, finer signal)")
     ap.add_argument("--clip-eps", type=float, default=0.2)
@@ -409,6 +563,17 @@ def main() -> None:
 
     ckpt_dir = Path(args.checkpoint_dir)
     ckpt_dir.mkdir(parents=True, exist_ok=True)
+
+    metrics_jsonl_path: Path | None
+    if isinstance(args.metrics_jsonl, str) and args.metrics_jsonl.strip():
+        p = Path(args.metrics_jsonl)
+        metrics_jsonl_path = p if p.is_absolute() else (ckpt_dir / p)
+    else:
+        metrics_jsonl_path = None
+
+    eval_seeds: list[int] | None = None
+    if args.eval_seeds:
+        eval_seeds = _load_eval_seeds(str(args.eval_seeds))
 
     start_episode = 0
 
@@ -512,7 +677,10 @@ def main() -> None:
                 episode_count += len(batch)
                 _log_and_checkpoint(
                     learner, model, batch, losses, episode_count,
-                    args, ckpt_dir, metrics_history, t_start, gate_logged
+                    args, ckpt_dir, metrics_history, t_start, gate_logged,
+                    metrics_jsonl_path=metrics_jsonl_path,
+                    eval_seeds=eval_seeds,
+                    device=device,
                 )
                 gate_logged = _check_gate(learner, args.boss_kill_gate, gate_logged)
 
@@ -555,7 +723,10 @@ def main() -> None:
 
             _log_and_checkpoint(
                 learner, model, batch, losses, episode_count,
-                args, ckpt_dir, metrics_history, t_start, gate_logged
+                args, ckpt_dir, metrics_history, t_start, gate_logged,
+                metrics_jsonl_path=metrics_jsonl_path,
+                eval_seeds=eval_seeds,
+                device=device,
             )
             gate_logged = _check_gate(learner, args.boss_kill_gate, gate_logged)
 
@@ -584,24 +755,62 @@ def _log_and_checkpoint(
     metrics_history: list,
     t_start: float,
     gate_logged: bool,
+    *,
+    metrics_jsonl_path: Path | None,
+    eval_seeds: list[int] | None,
+    device: torch.device,
 ) -> None:
     floors = [ep.floor_reached for ep in batch]
     boss_kills = sum(1 for ep in batch if ep.act1_complete)
     steps_list = [ep.steps for ep in batch]
+    hp_end = [ep.hp_end for ep in batch]
+    deck_sizes = [ep.deck_size_end for ep in batch]
+    relic_counts = [ep.relic_count_end for ep in batch]
+    gold_end = [ep.gold_end for ep in batch]
+    card_opens = [ep.card_reward_opens for ep in batch]
+    card_picks = [ep.card_reward_picks for ep in batch]
+    card_skips = [ep.card_reward_skips for ep in batch]
+    card_bowls = [ep.card_reward_bowls for ep in batch]
+    truncated = sum(1 for ep in batch if ep.truncated)
 
-    metrics = {
+    metrics: dict[str, float] = {
         "floor_mean": float(np.mean(floors)) if floors else 0.0,
         "floor_max": float(max(floors)) if floors else 0.0,
-        "boss_kills": boss_kills,
-        "boss_kill_rate_batch": boss_kills / max(len(batch), 1),
+        "floor_p50": float(np.percentile(floors, 50)) if floors else 0.0,
+        "floor_p90": float(np.percentile(floors, 90)) if floors else 0.0,
+        "boss_kills": float(boss_kills),
+        "boss_kill_rate_batch": float(boss_kills) / float(max(len(batch), 1)),
         "steps_mean": float(np.mean(steps_list)) if steps_list else 0.0,
+        "steps_p90": float(np.percentile(steps_list, 90)) if steps_list else 0.0,
+        "hp_end_mean": float(np.mean(hp_end)) if hp_end else 0.0,
+        "deck_size_mean": float(np.mean(deck_sizes)) if deck_sizes else 0.0,
+        "relic_count_mean": float(np.mean(relic_counts)) if relic_counts else 0.0,
+        "gold_end_mean": float(np.mean(gold_end)) if gold_end else 0.0,
+        "card_reward_opens_mean": float(np.mean(card_opens)) if card_opens else 0.0,
+        "card_reward_picks_mean": float(np.mean(card_picks)) if card_picks else 0.0,
+        "card_reward_skips_mean": float(np.mean(card_skips)) if card_skips else 0.0,
+        "card_reward_bowls_mean": float(np.mean(card_bowls)) if card_bowls else 0.0,
+        "truncated_rate_batch": float(truncated) / float(max(len(batch), 1)),
     }
     metrics_history.append(metrics)
 
+    eval_metrics: dict[str, float] = {}
+    if eval_seeds and int(args.eval_every) > 0 and (episode_count % int(args.eval_every) == 0):
+        n = min(int(args.eval_episodes), len(eval_seeds))
+        eval_metrics = _greedy_eval(
+            model=model,
+            device=device,
+            seeds=eval_seeds[:n],
+            char_class=str(args.char_class),
+            ascension=int(args.ascension),
+            max_steps=int(args.max_steps),
+        )
+
+    elapsed = time.monotonic() - t_start
+    eps_per_sec = len(batch) / max(elapsed, 0.01)
+
     if episode_count % args.log_every == 0 or episode_count <= args.episodes_per_update:
-        elapsed = time.monotonic() - t_start
-        eps_per_sec = len(batch) / max(elapsed, 0.01)
-        log(
+        msg = (
             f"ep={episode_count:>7} "
             f"floor={metrics['floor_mean']:.1f}/{metrics['floor_max']:.0f} "
             f"boss%={learner.win_rate:.1%} "
@@ -613,13 +822,35 @@ def _log_and_checkpoint(
             f"clip={losses.get('clip_frac', 0):.2f} "
             f"eps/s={eps_per_sec:.1f}"
         )
+        if eval_metrics:
+            msg += (
+                f" evalFloor={eval_metrics.get('eval_floor_mean', 0):.1f}"
+                f" evalBoss%={eval_metrics.get('eval_boss_kill_rate', 0):.1%}"
+            )
+        log(msg)
+
+    if metrics_jsonl_path is not None:
+        row: dict[str, object] = {
+            "ts": datetime.now(timezone.utc).isoformat(),
+            "episode": int(episode_count),
+            "ppo_step": int(getattr(learner, "step", 0)),
+            "batch": int(len(batch)),
+            "eps_per_sec": float(eps_per_sec),
+            "win_rate": float(learner.win_rate),
+        }
+        row.update(metrics)
+        for k, v in (losses or {}).items():
+            if k not in row:
+                row[k] = float(v)
+        row.update(eval_metrics)
+        _append_jsonl(metrics_jsonl_path, row)
 
     if episode_count % args.save_every == 0:
         ckpt_path = ckpt_dir / f"act1_{episode_count}.pt"
-        save_checkpoint(ckpt_path, model, learner.optimizer, learner, episode_count, metrics)
+        save_checkpoint(ckpt_path, model, learner.optimizer, learner, episode_count, {**metrics, **eval_metrics})
         save_checkpoint(
             ckpt_dir / "act1_latest.pt",
-            model, learner.optimizer, learner, episode_count, metrics
+            model, learner.optimizer, learner, episode_count, {**metrics, **eval_metrics}
         )
         log(f"Saved checkpoint: {ckpt_path}")
 

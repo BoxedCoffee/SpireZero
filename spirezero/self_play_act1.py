@@ -56,6 +56,15 @@ class Act1Episode:
     hp_start: int = 80
     hp_end: int = 0
     seed: int = 0
+    card_reward_opens: int = 0
+    card_reward_picks: int = 0
+    card_reward_skips: int = 0
+    card_reward_bowls: int = 0
+    deck_size_end: int = 0
+    relic_count_end: int = 0
+    gold_end: int = 0
+    terminal_screen: str = ""
+    truncated: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -256,11 +265,17 @@ def play_act1_episode(
             if 0 <= rel < len(rewards) and isinstance(rewards[rel], dict):
                 if str(rewards[rel].get("reward_type", "")).upper() == "CARD":
                     bonus += float(CARD_REWARD_OPEN_BONUS)
+                    episode.card_reward_opens += 1
         elif screen_type == "CARD_REWARD":
             rel = int(action) - int(DEFAULT_ACTION_SPACE_CONFIG.card_reward_offset)
             cards = (obs.get("screen_state") or {}).get("cards") or []
             if 0 <= rel < len(cards):
                 bonus += float(CARD_REWARD_PICK_BONUS)
+                episode.card_reward_picks += 1
+            elif rel == int(DEFAULT_ACTION_SPACE_CONFIG.max_card_reward):
+                episode.card_reward_skips += 1
+            elif rel == int(DEFAULT_ACTION_SPACE_CONFIG.max_card_reward) + 1:
+                episode.card_reward_bowls += 1
 
         next_obs = _obs_v1(env)
         next_hp = int(next_obs.get("current_hp") or 0)
@@ -308,10 +323,21 @@ def play_act1_episode(
         max_hp = next_max_hp
 
         if done:
+            episode.terminal_screen = next_screen
             break
+
+    else:
+        episode.truncated = True
 
     episode.floor_reached = prev_floor
     episode.hp_end = prev_hp
+    episode.gold_end = int((_obs_v1(env).get("gold") or 0))
+    try:
+        _fill_v2(env, v2)
+        episode.deck_size_end = int(v2["deck_mask"].sum())
+        episode.relic_count_end = int(v2["relic_mask"].sum())
+    except Exception:
+        pass
     return episode
 
 
