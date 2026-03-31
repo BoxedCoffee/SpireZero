@@ -161,6 +161,8 @@ def run_episode(
             "room_type": str(obs.get("room_type", "")),
             "legal_count": int(legal_count),
             "action_index": int(action_index),
+            "reward_card_ids": [int(x) for x in reward_card_ids.tolist()],
+            "reward_card_mask": [bool(x) for x in reward_card_mask.tolist()],
         }
         entry.update(decoded)
 
@@ -365,10 +367,16 @@ def run_episode(
 
         dump_trace(action_index=action, decoded=decode_action(action), legal_count=int(legal_mask.sum()))
 
-        try:
-            env.step_tensor_v1(int(action))
-        except Exception:
-            env.step_tensor_v1(int(legal[0]))
+        ok = False
+        for cand in [int(action), *[int(x) for x in legal.tolist()]]:
+            try:
+                env.step_tensor_v1(cand)
+                ok = True
+                break
+            except Exception:
+                continue
+        if not ok:
+            break
         obs = env._to_obs_v1(env._sim.get_state_dict() if env._sim is not None else {})
         steps += 1
 
