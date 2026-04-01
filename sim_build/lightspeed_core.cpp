@@ -566,7 +566,8 @@ public:
                 }
 
                 int warcry_raw_idx = -1;
-                for (int i = 0; i < bc_->cards.cardsInHand; ++i) {
+                const int hand_count = std::min(bc_->cards.cardsInHand, 10);
+                for (int i = 0; i < hand_count; ++i) {
                     if (sts::getCardStringId(bc_->cards.hand[i].getId()) == "Warcry") {
                         warcry_raw_idx = i;
                         break;
@@ -758,11 +759,12 @@ public:
                 if (bc_->cardSelectInfo.cardSelectTask == sts::CardSelectTask::ARMAMENTS) {
                     int cur = 0;
                     mapped_idx = -1;
-                    for (int i = 0; i < bc_->cards.cardsInHand; ++i) {
-                        if (!bc_->cards.hand[i].canUpgrade()) {
-                            continue;
-                        }
-                        if (cur == idx) {
+                const int hand_count = std::min(bc_->cards.cardsInHand, 10);
+                for (int i = 0; i < hand_count; ++i) {
+                    if (!bc_->cards.hand[i].canUpgrade()) {
+                        continue;
+                    }
+                    if (cur == idx) {
                             mapped_idx = i;
                             break;
                         }
@@ -1806,7 +1808,9 @@ public:
 
                 bool playable = false;
                 if (c.requiresTarget()) {
-                    for (int t = 0; t < bc_->monsters.monsterCount; ++t) {
+                    const int monster_cap = static_cast<int>(bc_->monsters.arr.size());
+                    const int monster_count = std::min(bc_->monsters.monsterCount, monster_cap);
+                    for (int t = 0; t < monster_count; ++t) {
                         if (bc_->monsters.arr[t].isTargetable() && c.canUse(*bc_, t, false)) {
                             playable = true;
                             break;
@@ -1839,7 +1843,8 @@ public:
         }
 
         if (in_combat) {
-            const int n = std::min(bc_->monsters.monsterCount, kMaxMonsters);
+            const int monster_cap = static_cast<int>(bc_->monsters.arr.size());
+            const int n = std::min(std::min(bc_->monsters.monsterCount, kMaxMonsters), monster_cap);
             for (int i = 0; i < n; ++i) {
                 const auto& m = bc_->monsters.arr[i];
                 m_id(i) = static_cast<std::int32_t>(m.id);
