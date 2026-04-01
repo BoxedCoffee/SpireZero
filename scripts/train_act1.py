@@ -135,65 +135,77 @@ def _greedy_eval(
     model.eval()
     try:
         for seed in seeds:
-            env.reset_tensor_v1(seed=int(seed), character_class=str(char_class), ascension=int(ascension))
             steps = 0
-            while steps < int(max_steps):
-                obs = env._to_obs_v1(env._sim.get_state_dict() if env._sim is not None else {})
-                screen = str(obs.get("screen_type", "NONE")).upper()
-                hp = int(obs.get("current_hp") or 0)
-                floor = int(obs.get("floor") or 0)
-                if screen == "GAME_OVER" or hp <= 0:
-                    break
-                if floor >= 17:
-                    boss_kills += 1
-                    break
+            try:
+                env.reset_tensor_v1(seed=int(seed), character_class=str(char_class), ascension=int(ascension))
+                while steps < int(max_steps):
+                    obs = env._to_obs_v1(env._sim.get_state_dict() if env._sim is not None else {})
+                    screen = str(obs.get("screen_type", "NONE")).upper()
+                    hp = int(obs.get("current_hp") or 0)
+                    floor = int(obs.get("floor") or 0)
+                    if screen == "GAME_OVER" or hp <= 0:
+                        break
+                    if floor >= 17:
+                        boss_kills += 1
+                        break
 
-                legal_mask = get_legal_action_mask(obs)
-                if not bool(np.any(legal_mask)):
-                    break
+                    legal_mask = get_legal_action_mask(obs)
+                    legal_indices = np.flatnonzero(legal_mask)
+                    if legal_indices.size == 0:
+                        break
 
-                env._sim.write_state_v2_into(
-                    deck_ids, deck_feats, deck_mask,
-                    relic_ids, relic_feats, relic_mask,
-                    map_ids, map_feats, map_mask,
-                )
-                try:
-                    env._sim.write_card_reward_into(reward_card_ids, reward_card_mask)
-                except Exception:
-                    reward_card_ids.fill(0)
-                    reward_card_mask.fill(False)
+                    env._sim.write_state_v2_into(
+                        deck_ids, deck_feats, deck_mask,
+                        relic_ids, relic_feats, relic_mask,
+                        map_ids, map_feats, map_mask,
+                    )
+                    try:
+                        env._sim.write_card_reward_into(reward_card_ids, reward_card_mask)
+                    except Exception:
+                        reward_card_ids.fill(0)
+                        reward_card_mask.fill(False)
 
-                tensors = {
-                    "global_feats": _t(env._tensor_global_feats),
-                    "hand_ids": _t(env._tensor_hand_ids),
-                    "hand_feats": _t(env._tensor_hand_feats),
-                    "hand_mask": _t(env._tensor_hand_mask),
-                    "monster_ids": _t(env._tensor_monster_ids),
-                    "monster_feats": _t(env._tensor_monster_feats),
-                    "monster_mask": _t(env._tensor_monster_mask),
-                    "deck_ids": _t(deck_ids),
-                    "deck_feats": _t(deck_feats),
-                    "deck_mask": _t(deck_mask),
-                    "relic_ids": _t(relic_ids),
-                    "relic_feats": _t(relic_feats),
-                    "relic_mask": _t(relic_mask),
-                    "map_ids": _t(map_ids),
-                    "map_feats": _t(map_feats),
-                    "map_mask": _t(map_mask),
-                    "reward_card_ids": _t(reward_card_ids),
-                    "reward_card_mask": _t(reward_card_mask),
-                }
-                with torch.no_grad():
-                    policy_logits, _ = model(**tensors)
+                    tensors = {
+                        "global_feats": _t(env._tensor_global_feats),
+                        "hand_ids": _t(env._tensor_hand_ids),
+                        "hand_feats": _t(env._tensor_hand_feats),
+                        "hand_mask": _t(env._tensor_hand_mask),
+                        "monster_ids": _t(env._tensor_monster_ids),
+                        "monster_feats": _t(env._tensor_monster_feats),
+                        "monster_mask": _t(env._tensor_monster_mask),
+                        "deck_ids": _t(deck_ids),
+                        "deck_feats": _t(deck_feats),
+                        "deck_mask": _t(deck_mask),
+                        "relic_ids": _t(relic_ids),
+                        "relic_feats": _t(relic_feats),
+                        "relic_mask": _t(relic_mask),
+                        "map_ids": _t(map_ids),
+                        "map_feats": _t(map_feats),
+                        "map_mask": _t(map_mask),
+                        "reward_card_ids": _t(reward_card_ids),
+                        "reward_card_mask": _t(reward_card_mask),
+                    }
+                    with torch.no_grad():
+                        policy_logits, _ = model(**tensors)
 
-                logits = policy_logits.squeeze(0)
-                logits = torch.nan_to_num(logits, nan=0.0, posinf=10.0, neginf=-10.0)
-                mask_t = torch.from_numpy(legal_mask).to(device)
-                logits = logits.masked_fill(~mask_t, float("-inf"))
-                action = int(torch.argmax(logits).item())
+                    logits = policy_logits.squeeze(0)
+                    logits = torch.nan_to_num(logits, nan=0.0, posinf=10.0, neginf=-10.0)
+                    mask_t = torch.from_numpy(legal_mask).to(device)
+                    logits = logits.masked_fill(~mask_t, float("-inf"))
+                    action = int(torch.argmax(logits).item())
 
-                env.step_tensor_v1(action)
-                steps += 1
+                    try:
+                        env.step_tensor_v1(action)
+                    except Exception:
+                        try:
+                            env.step_tensor_v1(int(legal_indices[0]))
+                        except Exception:
+                            break
+
+                    steps += 1
+
+            except Exception:
+                pass
 
             final_obs = env._to_obs_v1(env._sim.get_state_dict() if env._sim is not None else {})
             floors.append(int(final_obs.get("floor") or 0))
