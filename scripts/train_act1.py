@@ -588,11 +588,6 @@ def main() -> None:
             if unexpected:
                 log(f"  Unexpected keys ignored: {unexpected}")
             log(f"Initialised weights from {init_path}")
-            if not args.checkpoint and isinstance(ckpt, dict) and "episode" in ckpt:
-                try:
-                    start_episode = int(ckpt["episode"])
-                except Exception:
-                    pass
         else:
             log(f"WARNING: --init-from path not found: {init_path}")
 
@@ -629,6 +624,11 @@ def main() -> None:
     t_start = time.monotonic()
     metrics_history: list[dict] = []
     gate_logged = False
+    interval_state = {
+        "last_log_episode": int(episode_count) - int(args.log_every),
+        "last_save_episode": int(episode_count) - int(args.save_every),
+        "last_eval_episode": int(episode_count),
+    }
 
     # -----------------------------------------------------------------------
     # Multi-process path
@@ -681,6 +681,7 @@ def main() -> None:
                     metrics_jsonl_path=metrics_jsonl_path,
                     eval_seeds=eval_seeds,
                     device=device,
+                    interval_state=interval_state,
                 )
                 gate_logged = _check_gate(learner, args.boss_kill_gate, gate_logged)
 
@@ -727,6 +728,7 @@ def main() -> None:
                 metrics_jsonl_path=metrics_jsonl_path,
                 eval_seeds=eval_seeds,
                 device=device,
+                interval_state=interval_state,
             )
             gate_logged = _check_gate(learner, args.boss_kill_gate, gate_logged)
 
@@ -759,6 +761,7 @@ def _log_and_checkpoint(
     metrics_jsonl_path: Path | None,
     eval_seeds: list[int] | None,
     device: torch.device,
+    interval_state: dict[str, int],
 ) -> None:
     floors = [ep.floor_reached for ep in batch]
     boss_kills = sum(1 for ep in batch if ep.act1_complete)
@@ -795,7 +798,11 @@ def _log_and_checkpoint(
     metrics_history.append(metrics)
 
     eval_metrics: dict[str, float] = {}
-    if eval_seeds and int(args.eval_every) > 0 and (episode_count % int(args.eval_every) == 0):
+    if (
+        eval_seeds
+        and int(args.eval_every) > 0
+        and (episode_count - int(interval_state.get("last_eval_episode", 0))) >= int(args.eval_every)
+    ):
         n = min(int(args.eval_episodes), len(eval_seeds))
         eval_metrics = _greedy_eval(
             model=model,
@@ -805,11 +812,15 @@ def _log_and_checkpoint(
             ascension=int(args.ascension),
             max_steps=int(args.max_steps),
         )
+        interval_state["last_eval_episode"] = int(episode_count)
 
     elapsed = time.monotonic() - t_start
     eps_per_sec = len(batch) / max(elapsed, 0.01)
 
-    if episode_count % args.log_every == 0 or episode_count <= args.episodes_per_update:
+    if (
+        episode_count <= args.episodes_per_update
+        or (episode_count - int(interval_state.get("last_log_episode", 0))) >= int(args.log_every)
+    ):
         msg = (
             f"ep={episode_count:>7} "
             f"floor={metrics['floor_mean']:.1f}/{metrics['floor_max']:.0f} "
@@ -828,6 +839,7 @@ def _log_and_checkpoint(
                 f" evalBoss%={eval_metrics.get('eval_boss_kill_rate', 0):.1%}"
             )
         log(msg)
+        interval_state["last_log_episode"] = int(episode_count)
 
     if metrics_jsonl_path is not None:
         row: dict[str, object] = {
@@ -845,7 +857,7 @@ def _log_and_checkpoint(
         row.update(eval_metrics)
         _append_jsonl(metrics_jsonl_path, row)
 
-    if episode_count % args.save_every == 0:
+    if (episode_count - int(interval_state.get("last_save_episode", 0))) >= int(args.save_every):
         ckpt_path = ckpt_dir / f"act1_{episode_count}.pt"
         save_checkpoint(ckpt_path, model, learner.optimizer, learner, episode_count, {**metrics, **eval_metrics})
         save_checkpoint(
@@ -853,6 +865,7 @@ def _log_and_checkpoint(
             model, learner.optimizer, learner, episode_count, {**metrics, **eval_metrics}
         )
         log(f"Saved checkpoint: {ckpt_path}")
+        interval_state["last_save_episode"] = int(episode_count)
 
 
 def _check_gate(learner: PPOLearner, threshold: float, already_logged: bool) -> bool:
