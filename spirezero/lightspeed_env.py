@@ -2,12 +2,27 @@ from __future__ import annotations
 
 import faulthandler
 import os
+import sys
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from spirezero.sim_env import JsonDict, SimEnv
 
 faulthandler.enable(all_threads=True)
+
+
+def _prefer_local_lightspeed_core_build() -> None:
+    try:
+        repo_root = Path(__file__).resolve().parents[1]
+        candidate = repo_root / "sim_build" / "build" / "Release"
+        if not candidate.exists():
+            return
+        p = str(candidate)
+        if p not in sys.path:
+            sys.path.insert(0, p)
+    except Exception:
+        return
 
 
 def make_sim(**kwargs: Any) -> SimEnv:
@@ -181,6 +196,7 @@ class LightspeedSimEnv(SimEnv):
 
     def reset(self, *, seed: int, character_class: str, ascension: int) -> JsonDict:
         try:
+            _prefer_local_lightspeed_core_build()
             import lightspeed_core  # type: ignore
 
             auto_resolve_neow = os.environ.get("STS_AUTO_RESOLVE_NEOW", "1").strip().lower() not in {"0", "false", "no"}
