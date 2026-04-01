@@ -263,7 +263,11 @@ def get_legal_action_mask(obs_v1: dict[str, Any]) -> np.ndarray:
     if screen_type == "HAND_SELECT" and isinstance(screen_state, dict):
         hand = screen_state.get("hand")
         n = len(hand) if isinstance(hand, list) else 0
-        for i in range(min(n, cfg.max_generic_choices)):
+        card_select_task = str(screen_state.get("card_select_task", "")).upper()
+        max_choices = cfg.max_generic_choices
+        if card_select_task in {"EXHAUST_MANY", "GAMBLE"}:
+            max_choices = min(max_choices, 10)
+        for i in range(min(n, max_choices)):
             mask[cfg.generic_choose_offset + i] = True
         if available_commands_set.intersection({"proceed", "confirm"}):
             mask[cfg.generic_proceed()] = True

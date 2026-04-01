@@ -25,6 +25,7 @@ because combat is already trained. The BC coefficient in PPOConfig should be
 from __future__ import annotations
 
 import random
+import os
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -36,6 +37,8 @@ from spirezero.action_mask import DEFAULT_ACTION_SPACE_CONFIG, get_legal_action_
 from spirezero.self_play_combat import Transition, compute_gae_returns
 
 JsonDict = dict[str, Any]
+
+_fallback_log_count = 0
 
 ACT1_FLOOR_LIMIT: int = 17
 MAX_STEPS_DEFAULT: int = 1200
@@ -251,6 +254,17 @@ def play_act1_episode(
             env.step_tensor_v1(action)
         except Exception:
             # Fallback to first legal action
+            if os.environ.get("STS_LOG_FALLBACKS"):
+                global _fallback_log_count
+                if _fallback_log_count < int(os.environ.get("STS_FALLBACK_LOG_LIMIT", "20")):
+                    _fallback_log_count += 1
+                    li = legal_indices
+                    screen = str(obs.get("screen_type", "NONE")).upper()
+                    print(
+                        f"[fallback] screen={screen} action={action} legal_count={len(li)} "
+                        f"legal_min={int(li[0])} legal_max={int(li[-1])}",
+                        flush=True,
+                    )
             try:
                 env.step_tensor_v1(int(legal_indices[0]))
                 action = int(legal_indices[0])

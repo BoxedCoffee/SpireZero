@@ -681,6 +681,70 @@ public:
                 }
                 invalid(action_index);
             }
+
+            if (
+                bc_->cardSelectInfo.cardSelectTask == sts::CardSelectTask::EXHAUST_MANY ||
+                bc_->cardSelectInfo.cardSelectTask == sts::CardSelectTask::GAMBLE
+            ) {
+                auto selected_count = [&]() -> int {
+                    int c = 0;
+                    for (int i = 0; i < 10; ++i) {
+                        if (battle_multi_bits_ & (1u << i)) {
+                            c += 1;
+                        }
+                    }
+                    return c;
+                };
+
+                auto execute_multi = [&]() -> void {
+                    const sts::search::Action a(
+                        sts::search::ActionType::MULTI_CARD_SELECT,
+                        static_cast<int>(battle_multi_bits_ & 0x3FFu)
+                    );
+                    if (!a.isValidAction(*bc_)) {
+                        invalid(action_index);
+                    }
+                    a.execute(*bc_);
+                    battle_multi_bits_ = 0;
+                    sync_battle_state();
+                };
+
+                if (kGenericChooseOffset <= action_index && action_index < (kGenericChooseOffset + kMaxGenericChoices)) {
+                    const int idx = action_index - kGenericChooseOffset;
+                    if (idx < 0 || idx >= 10) {
+                        invalid(action_index);
+                    }
+                    if (idx >= bc_->cards.cardsInHand) {
+                        invalid(action_index);
+                    }
+                    battle_multi_bits_ ^= (1u << idx);
+
+                    const int pick_count = bc_->cardSelectInfo.pickCount;
+                    if (!bc_->cardSelectInfo.canPickZero && pick_count > 0 && selected_count() >= pick_count) {
+                        execute_multi();
+                        return;
+                    }
+
+                    sync_battle_state();
+                    return;
+                }
+
+                if (action_index == kGenericProceedIndex) {
+                    execute_multi();
+                    return;
+                }
+
+                if (action_index == kGenericCancelIndex) {
+                    if (!bc_->cardSelectInfo.canPickZero) {
+                        invalid(action_index);
+                    }
+                    battle_multi_bits_ = 0;
+                    execute_multi();
+                    return;
+                }
+
+                invalid(action_index);
+            }
             if (kGenericChooseOffset <= action_index && action_index < (kGenericChooseOffset + kMaxGenericChoices)) {
                 const int idx = action_index - kGenericChooseOffset;
 
@@ -883,13 +947,15 @@ public:
             if (gc_.map) {
                 const int x = next_nodes[choose_idx];
                 const int y = gc_.curMapNodeY + 1;
-                const auto room = gc_.map->getNode(x, y).room;
-                if (room == sts::Room::SHOP) {
-                    if (shop_card_rng_offset_ > 0) {
-                        gc_.cardRng = sts::Random(gc_.seed, shop_card_rng_offset_);
-                    }
-                    for (int i = 0; i < shop_card_rng_advance_; ++i) {
-                        gc_.cardRng.random(999);
+                if (y >= 0 && y < 15) {
+                    const auto room = gc_.map->getNode(x, y).room;
+                    if (room == sts::Room::SHOP) {
+                        if (shop_card_rng_offset_ > 0) {
+                            gc_.cardRng = sts::Random(gc_.seed, shop_card_rng_offset_);
+                        }
+                        for (int i = 0; i < shop_card_rng_advance_; ++i) {
+                            gc_.cardRng.random(999);
+                        }
                     }
                 }
             }
@@ -1509,6 +1575,7 @@ public:
         bridge["campfire_proceed_pending"] = campfire_proceed_pending_;
         bridge["battle_card_selected_idx"] = battle_card_selected_idx_;
         bridge["battle_card_confirm_up"] = battle_card_confirm_up_;
+        bridge["battle_multi_bits"] = battle_multi_bits_;
         snapshot["bridge"] = bridge;
 
         return py::bytes(snapshot.dump());
@@ -1574,6 +1641,7 @@ public:
         campfire_proceed_pending_ = bridge.value("campfire_proceed_pending", false);
         battle_card_selected_idx_ = bridge.value("battle_card_selected_idx", -1);
         battle_card_confirm_up_ = bridge.value("battle_card_confirm_up", false);
+        battle_multi_bits_ = bridge.value("battle_multi_bits", 0);
     }
 
     void write_card_reward_into(
@@ -2062,6 +2130,7 @@ private:
 
     int battle_card_selected_idx_ = -1;
     bool battle_card_confirm_up_ = false;
+    std::uint32_t battle_multi_bits_ = 0;
 
     void sync_battle_state() {
         if (bc_ && bc_->outcome == sts::Outcome::PLAYER_LOSS) {
@@ -2089,6 +2158,7 @@ private:
         if (!(gc_.screenState == sts::ScreenState::BATTLE && bc_ && bc_->inputState == sts::InputState::CARD_SELECT)) {
             battle_card_selected_idx_ = -1;
             battle_card_confirm_up_ = false;
+            battle_multi_bits_ = 0;
         }
 
         if (gc_.screenState != sts::ScreenState::CARD_SELECT) {
@@ -2265,6 +2335,23 @@ private:
                 cmds.append("key");
                 cmds.append("click");
                 cmds.append("wait");
+            } else if (bc_ && bc_->inputState == sts::InputState::CARD_SELECT) {
+                cmds.append("choose");
+                if (bc_->cardSelectInfo.canPickZero) {
+                    cmds.append("cancel");
+                }
+                if (
+                    bc_->cardSelectInfo.cardSelectTask == sts::CardSelectTask::WARCRY &&
+                    battle_card_confirm_up_
+                ) {
+                    cmds.append("confirm");
+                }
+                if (
+                    bc_->cardSelectInfo.cardSelectTask == sts::CardSelectTask::EXHAUST_MANY ||
+                    bc_->cardSelectInfo.cardSelectTask == sts::CardSelectTask::GAMBLE
+                ) {
+                    cmds.append("confirm");
+                }
             } else {
                 cmds.append("play");
                 cmds.append("end");
@@ -2279,11 +2366,6 @@ private:
                 cmds.append("cancel");
             }
             if (grid_confirm_up_) {
-                cmds.append("confirm");
-            }
-        }
-        if (gc_.screenState == sts::ScreenState::BATTLE && bc_ && bc_->inputState == sts::InputState::CARD_SELECT) {
-            if (bc_->cardSelectInfo.cardSelectTask == sts::CardSelectTask::WARCRY && battle_card_confirm_up_) {
                 cmds.append("confirm");
             }
         }
