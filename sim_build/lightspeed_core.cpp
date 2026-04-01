@@ -165,7 +165,9 @@ py::dict card_to_dict(const sts::CardInstance& c, const sts::BattleContext* bc) 
     if (bc != nullptr) {
         bool playable = false;
         if (c.requiresTarget()) {
-            for (int target = 0; target < bc->monsters.monsterCount; ++target) {
+            const int monster_cap = static_cast<int>(bc->monsters.arr.size());
+            const int monster_count = std::min(bc->monsters.monsterCount, monster_cap);
+            for (int target = 0; target < monster_count; ++target) {
                 if (bc->monsters.arr[target].isTargetable() && c.canUse(*bc, target, false)) {
                     playable = true;
                     break;
@@ -730,6 +732,10 @@ public:
                 }
 
                 if (action_index == kGenericProceedIndex) {
+                    const int pick_count = bc_->cardSelectInfo.pickCount;
+                    if (!bc_->cardSelectInfo.canPickZero && pick_count > 0 && selected_count() < pick_count) {
+                        invalid(action_index);
+                    }
                     execute_multi();
                     return;
                 }
@@ -2451,7 +2457,9 @@ private:
         combat["exhaust_pile"] = exhaust;
 
         py::list monsters;
-        for (int i = 0; i < bc.monsters.monsterCount; ++i) {
+        const int monster_cap = static_cast<int>(bc.monsters.arr.size());
+        const int monster_count = std::min(bc.monsters.monsterCount, monster_cap);
+        for (int i = 0; i < monster_count; ++i) {
             monsters.append(monster_to_dict(bc.monsters.arr[i], bc));
         }
         combat["monsters"] = monsters;
@@ -2462,8 +2470,10 @@ private:
     py::list build_combat_hand_list(const sts::BattleContext& bc) const {
         py::list hand;
 
+        const int hand_count = std::min(bc.cards.cardsInHand, 10);
+
         if (bc.inputState == sts::InputState::CARD_SELECT && bc.cardSelectInfo.cardSelectTask == sts::CardSelectTask::ARMAMENTS) {
-            for (int i = 0; i < bc.cards.cardsInHand; ++i) {
+            for (int i = 0; i < hand_count; ++i) {
                 if (!bc.cards.hand[i].canUpgrade()) {
                     continue;
                 }
@@ -2474,8 +2484,8 @@ private:
 
         if (bc.cardSelectInfo.cardSelectTask == sts::CardSelectTask::WARCRY && bc.inputState == sts::InputState::EXECUTING_ACTIONS) {
             std::vector<const sts::CardInstance*> cards;
-            cards.reserve(static_cast<std::size_t>(bc.cards.cardsInHand));
-            for (int i = 0; i < bc.cards.cardsInHand; ++i) {
+            cards.reserve(static_cast<std::size_t>(hand_count));
+            for (int i = 0; i < hand_count; ++i) {
                 cards.push_back(&bc.cards.hand[i]);
             }
             std::sort(cards.begin(), cards.end(), [](const sts::CardInstance* a, const sts::CardInstance* b) {
@@ -2495,7 +2505,7 @@ private:
             // before opening HAND_SELECT. If the engine still has Warcry in hand,
             // the UI indices are shifted by -1 for cards to the right of Warcry.
             int warcry_raw_idx = -1;
-            for (int i = 0; i < bc.cards.cardsInHand; ++i) {
+            for (int i = 0; i < hand_count; ++i) {
                 if (sts::getCardStringId(bc.cards.hand[i].getId()) == "Warcry") {
                     warcry_raw_idx = i;
                     break;
@@ -2507,7 +2517,7 @@ private:
                 selected_raw_idx = battle_card_selected_idx_ + 1;
             }
 
-            for (int i = 0; i < bc.cards.cardsInHand; ++i) {
+            for (int i = 0; i < hand_count; ++i) {
                 if (i == warcry_raw_idx) {
                     continue;
                 }
@@ -2519,7 +2529,7 @@ private:
             return hand;
         }
 
-        for (int i = 0; i < bc.cards.cardsInHand; ++i) {
+        for (int i = 0; i < hand_count; ++i) {
             hand.append(card_to_dict(bc.cards.hand[i], &bc));
         }
         return hand;
@@ -2531,9 +2541,11 @@ private:
         ss["max_cards"] = bc.cardSelectInfo.pickCount;
         ss["card_select_task"] = sts::cardSelectTaskStrings[static_cast<int>(bc.cardSelectInfo.cardSelectTask)];
 
+        const int hand_count = std::min(bc.cards.cardsInHand, 10);
+
         py::list hand;
         if (bc.cardSelectInfo.cardSelectTask == sts::CardSelectTask::ARMAMENTS) {
-            for (int i = 0; i < bc.cards.cardsInHand; ++i) {
+            for (int i = 0; i < hand_count; ++i) {
                 if (!bc.cards.hand[i].canUpgrade()) {
                     continue;
                 }
@@ -2543,7 +2555,7 @@ private:
                 hand.append(c);
             }
         } else {
-            for (int i = 0; i < bc.cards.cardsInHand; ++i) {
+            for (int i = 0; i < hand_count; ++i) {
                 py::dict c;
                 c["id"] = sts::getCardStringId(bc.cards.hand[i].getId());
                 c["upgrades"] = static_cast<int>(bc.cards.hand[i].isUpgraded());
@@ -2552,7 +2564,7 @@ private:
         }
         ss["hand"] = hand;
         py::list selected;
-        if (bc.cardSelectInfo.cardSelectTask == sts::CardSelectTask::WARCRY && battle_card_selected_idx_ >= 0 && battle_card_selected_idx_ < bc.cards.cardsInHand) {
+        if (bc.cardSelectInfo.cardSelectTask == sts::CardSelectTask::WARCRY && battle_card_selected_idx_ >= 0 && battle_card_selected_idx_ < hand_count) {
             py::dict c;
             c["id"] = sts::getCardStringId(bc.cards.hand[battle_card_selected_idx_].getId());
             c["upgrades"] = static_cast<int>(bc.cards.hand[battle_card_selected_idx_].isUpgraded());
@@ -2567,6 +2579,10 @@ private:
 
     std::vector<int> get_next_map_nodes() const {
         std::vector<int> xs;
+
+        if (gc_.curMapNodeY >= 15) {
+            return xs;
+        }
 
         if (gc_.curMapNodeY == 14) {
             xs.push_back(0);
