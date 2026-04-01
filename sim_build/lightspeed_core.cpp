@@ -578,10 +578,10 @@ public:
                 if (warcry_raw_idx >= 0 && selected_ui_idx >= warcry_raw_idx) {
                     engine_idx = selected_ui_idx + 1;
                 }
-                if (engine_idx >= bc_->cards.cardsInHand) {
-                    engine_idx = bc_->cards.cardsInHand - 1;
+                if (engine_idx >= hand_count) {
+                    engine_idx = hand_count - 1;
                 }
-                if (engine_idx < 0 || engine_idx >= bc_->cards.cardsInHand) {
+                if (engine_idx < 0 || engine_idx >= hand_count) {
                     invalid(action_index);
                 }
 
@@ -642,7 +642,7 @@ public:
                 // Pending selection buffer parity: CHOOSE highlights only; PROCEED executes.
                 if (kGenericChooseOffset <= action_index && action_index < (kGenericChooseOffset + kMaxGenericChoices)) {
                     int chosen_idx = action_index - kGenericChooseOffset;
-                    const int selectable_size = bc_->cards.cardsInHand;
+                    const int selectable_size = std::min(bc_->cards.cardsInHand, 10);
                     if (selectable_size <= 0) {
                         invalid(action_index);
                     }
