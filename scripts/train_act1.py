@@ -561,9 +561,7 @@ def main() -> None:
         stop_flag = mp.Value("i", 0)
         episode_queue: mp.Queue = mp.Queue(maxsize=max(1, int(args.num_workers) * int(args.queue_mult)))
 
-        workers = []
-        seed_offset = int(start_episode) * 7 + 42
-        for wid in range(args.num_workers):
+        def _start_worker(wid: int) -> mp.Process:
             p = mp.Process(
                 target=_worker_fn,
                 args=(
@@ -574,7 +572,12 @@ def main() -> None:
                 daemon=True,
             )
             p.start()
-            workers.append(p)
+            return p
+
+        workers: dict[int, mp.Process] = {}
+        seed_offset = int(start_episode) * 7 + 42
+        for wid in range(args.num_workers):
+            workers[wid] = _start_worker(wid)
 
         log(f"Spawned {args.num_workers} workers")
 
@@ -583,10 +586,18 @@ def main() -> None:
             while episode_count < args.max_episodes + start_episode:
                 # Drain queue until we have a full batch
                 while len(batch) < args.episodes_per_update:
+                    for wid, w in list(workers.items()):
+                        if not w.is_alive():
+                            code = w.exitcode
+                            try:
+                                w.join(timeout=0)
+                            except Exception:
+                                pass
+                            log(f"WARNING: worker {wid} died (exitcode={code}); restarting")
+                            workers[wid] = _start_worker(wid)
                     try:
-                        item = episode_queue.get(timeout=120)
+                        item = episode_queue.get(timeout=10)
                     except Exception:
-                        log("WARNING: episode queue timeout — workers may be stuck")
                         continue
                     if item is not None:
                         batch.append(item)
@@ -612,8 +623,17 @@ def main() -> None:
 
         finally:
             stop_flag.value = 1
-            for w in workers:
+            try:
+                episode_queue.cancel_join_thread()
+            except Exception:
+                pass
+            for w in workers.values():
                 w.join(timeout=5)
+                if w.is_alive():
+                    try:
+                        w.terminate()
+                    except Exception:
+                        pass
 
     # -----------------------------------------------------------------------
     # Single-process path (--num-workers 0)

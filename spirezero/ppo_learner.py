@@ -267,7 +267,13 @@ def _stack_obs_tensors(
     keys = transitions[0].obs_tensors.keys()
     batched: dict[str, torch.Tensor] = {}
     for key in keys:
-        tensors = [t.obs_tensors[key].to(device) for t in transitions]
+        tensors: list[torch.Tensor] = []
+        for t in transitions:
+            v = t.obs_tensors[key]
+            if torch.is_tensor(v):
+                tensors.append(v.to(device))
+            else:
+                tensors.append(torch.from_numpy(v).to(device))
         # Each tensor is [1, ...] — cat along batch dim
         batched[key] = torch.cat(tensors, dim=0)
     return batched

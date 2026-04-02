@@ -252,6 +252,10 @@ def play_act1_episode(
         _fill_v2(env, v2)
         tensors = _build_tensors(env, v2, device)
 
+        stored_tensors = tensors
+        if device.type == "cpu" and os.environ.get("STS_MP_SAFE_TENSORS", "1") != "0":
+            stored_tensors = {k: v.detach().cpu().numpy() for k, v in tensors.items()}
+
         # Network forward
         with torch.no_grad():
             policy_logits, value_pred = model(**tensors)
@@ -355,7 +359,7 @@ def play_act1_episode(
             episode.truncated = True
 
         episode.transitions.append(Transition(
-            obs_tensors=tensors,
+            obs_tensors=stored_tensors,
             action=action,
             log_prob=log_prob,
             value=value,
