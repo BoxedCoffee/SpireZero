@@ -153,12 +153,21 @@ sts::CharacterClass parse_character_class(const std::string& raw) {
     }
 }
 
+template <std::size_t N>
+const char* safe_cstr(const char* const (&arr)[N], int idx) {
+    if (idx < 0 || idx >= static_cast<int>(N)) {
+        return "INVALID";
+    }
+    const char* v = arr[idx];
+    return v ? v : "INVALID";
+}
+
 py::dict card_to_dict(const sts::CardInstance& c, const sts::BattleContext* bc) {
     py::dict d;
 
     const auto id = c.getId();
     d["id"] = sts::getCardStringId(id);
-    d["type"] = sts::cardTypeStrings[static_cast<int>(c.getType())];
+    d["type"] = safe_cstr(sts::cardTypeStrings, static_cast<int>(c.getType()));
     d["cost"] = static_cast<int>(c.costForTurn);
     d["has_target"] = static_cast<bool>(c.requiresTarget());
 
@@ -202,16 +211,16 @@ sts::CardId card_id_from_string_id(const std::string& s) {
 py::dict monster_to_dict(const sts::Monster& m, const sts::BattleContext& bc) {
     py::dict d;
 
-    d["id"] = sts::monsterIdStrings[static_cast<int>(m.id)];
+    d["id"] = safe_cstr(sts::monsterIdStrings, static_cast<int>(m.id));
     d["current_hp"] = m.curHp;
     d["max_hp"] = m.maxHp;
     d["block"] = m.block;
 
     const int move_id = static_cast<int>(m.moveHistory[0]);
     const int last_move_id = static_cast<int>(m.moveHistory[1]);
-    d["move_id"] = sts::monsterMoveStrings[move_id];
-    d["last_move_id"] = sts::monsterMoveStrings[last_move_id];
-    d["second_last_move_id"] = sts::monsterMoveStrings[0];
+    d["move_id"] = safe_cstr(sts::monsterMoveStrings, move_id);
+    d["last_move_id"] = safe_cstr(sts::monsterMoveStrings, last_move_id);
+    d["second_last_move_id"] = safe_cstr(sts::monsterMoveStrings, 0);
 
     const auto dmg = m.getMoveBaseDamage(bc);
     d["move_base_damage"] = dmg.damage;
@@ -352,7 +361,7 @@ py::list relics_to_list(const sts::RelicContainer& rs) {
     py::list out;
     for (const auto& r : rs.relics) {
         py::dict d;
-        d["id"] = sts::relicIds[static_cast<int>(r.id)];
+        d["id"] = safe_cstr(sts::relicIds, static_cast<int>(r.id));
         int counter = r.data;
         if (counter == 0 && !uses_counter(r.id)) {
             counter = -1;
@@ -377,7 +386,7 @@ py::list potions_to_list(const sts::GameContext& gc) {
         const bool empty = (p == sts::Potion::EMPTY_POTION_SLOT);
         const bool valid = (p != sts::Potion::INVALID) && (p != sts::Potion::FAIRY_POTION) && (!empty);
 
-        d["id"] = sts::potionIds[static_cast<int>(p)];
+        d["id"] = safe_cstr(sts::potionIds, static_cast<int>(p));
         d["can_use"] = valid;
         const bool can_discard = !empty && !(gc.curEvent == sts::Event::WE_MEET_AGAIN && p == sts::Potion::FAIRY_POTION);
         d["can_discard"] = can_discard;
@@ -403,7 +412,7 @@ py::list potions_to_list(const sts::BattleContext& bc) {
         const bool empty = (p == sts::Potion::EMPTY_POTION_SLOT);
         const bool valid = (p != sts::Potion::INVALID) && (p != sts::Potion::FAIRY_POTION) && (!empty);
 
-        d["id"] = sts::potionIds[static_cast<int>(p)];
+        d["id"] = safe_cstr(sts::potionIds, static_cast<int>(p));
         d["can_use"] = valid;
         d["can_discard"] = !empty;
         d["requires_target"] = valid ? potionRequiresTarget(p) : false;
@@ -1542,8 +1551,8 @@ public:
         d["act"] = gc_.act;
         d["floor"] = gc_.floorNum;
         d["ascension_level"] = gc_.ascension;
-        d["class"] = sts::characterClassEnumNames[static_cast<int>(gc_.cc)];
-        d["room_type"] = sts::roomStrings[static_cast<int>(gc_.curRoom)];
+        d["class"] = safe_cstr(sts::characterClassEnumNames, static_cast<int>(gc_.cc));
+        d["room_type"] = safe_cstr(sts::roomStrings, static_cast<int>(gc_.curRoom));
         d["cur_map_node_x"] = gc_.curMapNodeX;
         d["cur_map_node_y"] = gc_.curMapNodeY;
 
@@ -2659,7 +2668,7 @@ private:
     py::dict build_hand_select_state_dict(const sts::BattleContext& bc) const {
         py::dict ss;
         ss["can_pick_zero"] = static_cast<bool>(bc.cardSelectInfo.canPickZero);
-        ss["card_select_task"] = sts::cardSelectTaskStrings[static_cast<int>(bc.cardSelectInfo.cardSelectTask)];
+        ss["card_select_task"] = safe_cstr(sts::cardSelectTaskStrings, static_cast<int>(bc.cardSelectInfo.cardSelectTask));
 
         const int hand_count = std::min(bc.cards.cardsInHand, 10);
         ss["max_cards"] = std::min(bc.cardSelectInfo.pickCount, hand_count);
@@ -2804,8 +2813,8 @@ private:
                     }
                 }
             } else {
-                ss["event_id"] = sts::eventIdStrings[static_cast<int>(gc_.curEvent)];
-                ss["event_name"] = sts::eventGameNames[static_cast<int>(gc_.curEvent)];
+                ss["event_id"] = safe_cstr(sts::eventIdStrings, static_cast<int>(gc_.curEvent));
+                ss["event_name"] = safe_cstr(sts::eventGameNames, static_cast<int>(gc_.curEvent));
 
                 if (event_leave_pending_) {
                     py::dict o;
@@ -2855,7 +2864,7 @@ private:
                     continue;
                 }
                 py::dict r;
-                r["id"] = sts::relicIds[static_cast<int>(gc_.info.shop.relics[i])];
+                r["id"] = safe_cstr(sts::relicIds, static_cast<int>(gc_.info.shop.relics[i]));
                 r["price"] = price;
                 relics.append(r);
             }
@@ -2868,7 +2877,7 @@ private:
                     continue;
                 }
                 py::dict p;
-                p["id"] = sts::potionIds[static_cast<int>(gc_.info.shop.potions[i])];
+                p["id"] = safe_cstr(sts::potionIds, static_cast<int>(gc_.info.shop.potions[i]));
                 p["price"] = price;
                 potions.append(p);
             }
@@ -2916,7 +2925,7 @@ private:
             py::list rs;
             for (int i = 0; i < 3; ++i) {
                 py::dict r;
-                r["id"] = sts::relicIds[static_cast<int>(gc_.info.bossRelics[i])];
+                r["id"] = safe_cstr(sts::relicIds, static_cast<int>(gc_.info.bossRelics[i]));
                 rs.append(r);
             }
             ss["relics"] = rs;
@@ -2948,7 +2957,7 @@ private:
                 r["reward_type"] = "RELIC";
                 py::dict relic;
                 const auto rid = gc_.info.rewardsContainer.relics[i];
-                relic["id"] = sts::relicIds[static_cast<int>(rid)];
+                relic["id"] = safe_cstr(sts::relicIds, static_cast<int>(rid));
                 relic["name"] = sts::getRelicName(rid);
                 relic["counter"] = -1;
                 r["relic"] = relic;
