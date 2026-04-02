@@ -257,7 +257,7 @@ class LightspeedSimEnv(SimEnv):
 
         self._tensor_global_feats = np.zeros((16,), dtype=np.float32)
         self._tensor_hand_ids = np.zeros((20,), dtype=np.int32)
-        self._tensor_hand_feats = np.zeros((20, 8), dtype=np.float32)
+        self._tensor_hand_feats = np.zeros((20, 9), dtype=np.float32)
         self._tensor_hand_mask = np.zeros((20,), dtype=np.bool_)
         self._tensor_monster_ids = np.zeros((6,), dtype=np.int32)
         self._tensor_monster_feats = np.zeros((6, 12), dtype=np.float32)

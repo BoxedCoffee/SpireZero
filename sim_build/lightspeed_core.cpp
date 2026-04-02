@@ -661,7 +661,7 @@ public:
                         return;
                     }
 
-                    resolve_warcry_selection(chosen_idx, false);
+                    resolve_warcry_selection(chosen_idx, true);
                     return;
                 }
                 if (action_index == kEndTurnIndex) {
@@ -672,8 +672,8 @@ public:
                     return;
                 }
                 
-                if (action_index == kGenericProceedIndex) {
-                    resolve_warcry_pending(false);
+                 if (action_index == kGenericProceedIndex) {
+                    resolve_warcry_pending(true);
                     return;
                 }
                 if (action_index == kGenericCancelIndex) {
@@ -722,7 +722,8 @@ public:
                     }
                     battle_multi_bits_ ^= (1u << idx);
 
-                    const int pick_count = bc_->cardSelectInfo.pickCount;
+                    const int hand_count = std::min(bc_->cards.cardsInHand, 10);
+                    const int pick_count = std::min(bc_->cardSelectInfo.pickCount, hand_count);
                     if (!bc_->cardSelectInfo.canPickZero && pick_count > 0 && selected_count() >= pick_count) {
                         execute_multi();
                         return;
@@ -733,7 +734,8 @@ public:
                 }
 
                 if (action_index == kGenericProceedIndex) {
-                    const int pick_count = bc_->cardSelectInfo.pickCount;
+                    const int hand_count = std::min(bc_->cards.cardsInHand, 10);
+                    const int pick_count = std::min(bc_->cardSelectInfo.pickCount, hand_count);
                     if (!bc_->cardSelectInfo.canPickZero && pick_count > 0 && selected_count() < pick_count) {
                         invalid(action_index);
                     }
@@ -1720,8 +1722,8 @@ public:
         if (hand_ids.ndim() != 1 || hand_ids.shape(0) != kMaxHand) {
             throw std::invalid_argument("hand_ids must be int32[20]");
         }
-        if (hand_feats.ndim() != 2 || hand_feats.shape(0) != kMaxHand || hand_feats.shape(1) != 8) {
-            throw std::invalid_argument("hand_feats must be float32[20,8]");
+        if (hand_feats.ndim() != 2 || hand_feats.shape(0) != kMaxHand || hand_feats.shape(1) != 9) {
+            throw std::invalid_argument("hand_feats must be float32[20,9]");
         }
         if (hand_mask.ndim() != 1 || hand_mask.shape(0) != kMaxHand) {
             throw std::invalid_argument("hand_mask must be bool[20]");
@@ -1787,7 +1789,7 @@ public:
         for (int i = 0; i < kMaxHand; ++i) {
             h_id(i) = 0;
             h_m(i) = false;
-            for (int j = 0; j < 8; ++j) {
+            for (int j = 0; j < 9; ++j) {
                 h_f(i, j) = 0.0f;
             }
         }
@@ -1823,6 +1825,19 @@ public:
 
                 const float is_playable = playable ? 1.0f : 0.0f;
                 const float card_type_id = static_cast<float>(static_cast<int>(c.getType()));
+                float is_selected = 0.0f;
+                if (bc_->inputState == sts::InputState::CARD_SELECT) {
+                    const auto task = bc_->cardSelectInfo.cardSelectTask;
+                    if (task == sts::CardSelectTask::EXHAUST_MANY || task == sts::CardSelectTask::GAMBLE) {
+                        if (i < 10 && (battle_multi_bits_ & (1u << i))) {
+                            is_selected = 1.0f;
+                        }
+                    } else if (task == sts::CardSelectTask::WARCRY && battle_card_confirm_up_) {
+                        if (i == battle_card_selected_idx_) {
+                            is_selected = 1.0f;
+                        }
+                    }
+                }
 
                 h_f(i, 0) = cost_for_turn;
                 h_f(i, 1) = base_cost;
@@ -1832,6 +1847,7 @@ public:
                 h_f(i, 5) = requires_target;
                 h_f(i, 6) = is_playable;
                 h_f(i, 7) = card_type_id;
+                h_f(i, 8) = is_selected;
             }
         }
 
@@ -2362,7 +2378,22 @@ private:
                     bc_->cardSelectInfo.cardSelectTask == sts::CardSelectTask::EXHAUST_MANY ||
                     bc_->cardSelectInfo.cardSelectTask == sts::CardSelectTask::GAMBLE
                 ) {
-                    cmds.append("confirm");
+                    int selected = 0;
+                    for (int i = 0; i < 10; ++i) {
+                        if (battle_multi_bits_ & (1u << i)) {
+                            selected += 1;
+                        }
+                    }
+                    const int hand_count = std::min(bc_->cards.cardsInHand, 10);
+                    const int pick_count = std::min(bc_->cardSelectInfo.pickCount, hand_count);
+                    const bool allow_confirm = (
+                        bc_->cardSelectInfo.canPickZero ||
+                        pick_count <= 0 ||
+                        selected >= pick_count
+                    );
+                    if (allow_confirm) {
+                        cmds.append("confirm");
+                    }
                 }
             } else {
                 cmds.append("play");
@@ -2544,10 +2575,10 @@ private:
     py::dict build_hand_select_state_dict(const sts::BattleContext& bc) const {
         py::dict ss;
         ss["can_pick_zero"] = static_cast<bool>(bc.cardSelectInfo.canPickZero);
-        ss["max_cards"] = bc.cardSelectInfo.pickCount;
         ss["card_select_task"] = sts::cardSelectTaskStrings[static_cast<int>(bc.cardSelectInfo.cardSelectTask)];
 
         const int hand_count = std::min(bc.cards.cardsInHand, 10);
+        ss["max_cards"] = std::min(bc.cardSelectInfo.pickCount, hand_count);
 
         py::list hand;
         if (bc.cardSelectInfo.cardSelectTask == sts::CardSelectTask::ARMAMENTS) {
@@ -2570,13 +2601,26 @@ private:
         }
         ss["hand"] = hand;
         py::list selected;
+        py::list selected_indices;
         if (bc.cardSelectInfo.cardSelectTask == sts::CardSelectTask::WARCRY && battle_card_selected_idx_ >= 0 && battle_card_selected_idx_ < hand_count) {
             py::dict c;
             c["id"] = sts::getCardStringId(bc.cards.hand[battle_card_selected_idx_].getId());
             c["upgrades"] = static_cast<int>(bc.cards.hand[battle_card_selected_idx_].isUpgraded());
             selected.append(c);
+            selected_indices.append(battle_card_selected_idx_);
+        }
+        if (
+            bc.cardSelectInfo.cardSelectTask == sts::CardSelectTask::EXHAUST_MANY ||
+            bc.cardSelectInfo.cardSelectTask == sts::CardSelectTask::GAMBLE
+        ) {
+            for (int i = 0; i < std::min(hand_count, 10); ++i) {
+                if (battle_multi_bits_ & (1u << i)) {
+                    selected_indices.append(i);
+                }
+            }
         }
         ss["selected"] = selected;
+        ss["selected_indices"] = selected_indices;
         if (bc.cardSelectInfo.cardSelectTask == sts::CardSelectTask::WARCRY) {
             ss["confirm_up"] = battle_card_confirm_up_;
         }
@@ -2609,7 +2653,9 @@ private:
         }
 
         const auto& node = gc_.map->getNode(gc_.curMapNodeX, gc_.curMapNodeY);
-        for (int i = 0; i < node.edgeCount; ++i) {
+        const int edge_cap = static_cast<int>(node.edges.size());
+        const int edge_count = std::min(node.edgeCount, edge_cap);
+        for (int i = 0; i < edge_count; ++i) {
             xs.push_back(node.edges[i]);
         }
 
@@ -2693,6 +2739,12 @@ private:
                             opts.append(o);
                             choice_index += 1;
                         }
+                    }
+                    if (py::len(opts) == 0) {
+                        py::dict o;
+                        o["disabled"] = false;
+                        o["choice_index"] = 0;
+                        opts.append(o);
                     }
                 }
             }

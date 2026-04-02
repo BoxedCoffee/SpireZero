@@ -78,6 +78,17 @@ def _infer_max_ids() -> tuple[int, int, int, int]:
 MAX_CARD_ID, MAX_MONSTER_ID, MAX_RELIC_ID, MAX_ROOM_ID = _infer_max_ids()
 
 
+def load_policy_value_net_state_dict(model: "PolicyValueNet", state_dict: dict, *, strict: bool = True):
+    if "hand_feat_proj.weight" in state_dict:
+        w = state_dict["hand_feat_proj.weight"]
+        if isinstance(w, torch.Tensor) and w.ndim == 2 and w.shape[1] == 8 and model.hand_feat_proj.weight.shape[1] == 9:
+            w2 = torch.zeros((w.shape[0], 9), dtype=w.dtype)
+            w2[:, :8] = w
+            state_dict = dict(state_dict)
+            state_dict["hand_feat_proj.weight"] = w2
+    return model.load_state_dict(state_dict, strict=strict)
+
+
 class PolicyValueNet(nn.Module):
     def __init__(
         self,
@@ -95,7 +106,7 @@ class PolicyValueNet(nn.Module):
             raise ValueError("d_model must equal 2 * id_embed_dim")
 
         self.hand_id_embed = nn.Embedding(MAX_CARD_ID, id_embed_dim)
-        self.hand_feat_proj = nn.Linear(8, id_embed_dim)
+        self.hand_feat_proj = nn.Linear(9, id_embed_dim)
 
         self.monster_id_embed = nn.Embedding(MAX_MONSTER_ID, id_embed_dim)
         self.monster_feat_proj = nn.Linear(12, id_embed_dim)

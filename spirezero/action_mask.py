@@ -265,9 +265,17 @@ def get_legal_action_mask(obs_v1: dict[str, Any]) -> np.ndarray:
         n = len(hand) if isinstance(hand, list) else 0
         card_select_task = str(screen_state.get("card_select_task", "")).upper()
         max_choices = cfg.max_generic_choices
+        selected_set: set[int] = set()
+        selected_indices = screen_state.get("selected_indices")
+        if isinstance(selected_indices, list):
+            for x in selected_indices:
+                if isinstance(x, int):
+                    selected_set.add(int(x))
         if card_select_task in {"EXHAUST_MANY", "GAMBLE"}:
             max_choices = min(max_choices, 10)
         for i in range(min(n, max_choices)):
+            if card_select_task in {"EXHAUST_MANY", "GAMBLE"} and i in selected_set:
+                continue
             mask[cfg.generic_choose_offset + i] = True
         if available_commands_set.intersection({"proceed", "confirm"}):
             mask[cfg.generic_proceed()] = True
@@ -287,6 +295,13 @@ def get_legal_action_mask(obs_v1: dict[str, Any]) -> np.ndarray:
     )
 
     if in_combat:
+        if (
+            available_commands_set.intersection({"wait", "click"})
+            and ("play" not in available_commands_set)
+            and ("end" not in available_commands_set)
+        ):
+            mask[cfg.end_turn_index] = True
+            return mask
         _mask_combat(mask, cfg, obs_v1, relic_ids, power_ids)
         return mask
 

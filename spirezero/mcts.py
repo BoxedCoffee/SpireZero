@@ -76,7 +76,7 @@ class TensorV1Buffers:
         return cls(
             global_feats=np.zeros((16,), dtype=np.float32),
             hand_ids=np.zeros((20,), dtype=np.int32),
-            hand_feats=np.zeros((20, 8), dtype=np.float32),
+            hand_feats=np.zeros((20, 9), dtype=np.float32),
             hand_mask=np.zeros((20,), dtype=np.bool_),
             monster_ids=np.zeros((6,), dtype=np.int32),
             monster_feats=np.zeros((6, 12), dtype=np.float32),

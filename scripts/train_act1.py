@@ -51,7 +51,7 @@ from spirezero.distributed import (
     copy_weights_to_shared,
     copy_weights_from_shared,
 )
-from spirezero.network import PolicyValueNet
+from spirezero.network import PolicyValueNet, load_policy_value_net_state_dict
 from spirezero.ppo_learner import PPOConfig, PPOLearner
 from spirezero.self_play_act1 import Act1Episode, play_act1_episode, compute_act1_returns
 from spirezero.self_play_combat import CombatEpisode, Transition
@@ -250,7 +250,7 @@ def save_checkpoint(
 
 def load_checkpoint(path: Path, model: torch.nn.Module, learner: PPOLearner) -> dict:
     ckpt = torch.load(path, map_location="cpu", weights_only=False)
-    model.load_state_dict(ckpt["model_state"])
+    load_policy_value_net_state_dict(model, ckpt["model_state"], strict=True)
     if "optimizer_state" in ckpt:
         try:
             learner.optimizer.load_state_dict(ckpt["optimizer_state"])
@@ -497,7 +497,7 @@ def main() -> None:
         init_path = Path(args.init_from)
         if init_path.exists():
             ckpt = torch.load(init_path, map_location="cpu", weights_only=False)
-            missing, unexpected = model.load_state_dict(ckpt["model_state"], strict=False)
+            missing, unexpected = load_policy_value_net_state_dict(model, ckpt["model_state"], strict=False)
             if missing:
                 log(f"  New keys initialised from scratch: {missing}")
             if unexpected:
@@ -522,7 +522,7 @@ def main() -> None:
         default_init = ckpt_dir / "combat_final.pt"
         if default_init.exists():
             ckpt = torch.load(default_init, map_location="cpu", weights_only=False)
-            model.load_state_dict(ckpt["model_state"])
+            load_policy_value_net_state_dict(model, ckpt["model_state"], strict=True)
             log(f"Auto-loaded weights from {default_init}")
 
     log(
