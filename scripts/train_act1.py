@@ -254,6 +254,8 @@ def load_checkpoint(path: Path, model: torch.nn.Module, learner: PPOLearner) -> 
     if "optimizer_state" in ckpt:
         try:
             learner.optimizer.load_state_dict(ckpt["optimizer_state"])
+            for group in learner.optimizer.param_groups:
+                group["lr"] = float(learner.cfg.lr)
             for state in learner.optimizer.state.values():
                 for k, v in list(state.items()):
                     if torch.is_tensor(v):
