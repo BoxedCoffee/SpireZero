@@ -22,8 +22,11 @@ file(GLOB_RECURSE STS_LIGHTSPEED_SOURCES CONFIGURE_DEPENDS
   "${LIGHTSPEED_ROOT}/src/sim/search/GameAction.cpp"
 )
 
+list(FILTER STS_LIGHTSPEED_SOURCES EXCLUDE REGEX "CombatReward\\.cpp$")
+
 add_library(sts_lightspeed_lib STATIC ${STS_LIGHTSPEED_SOURCES})
 target_sources(sts_lightspeed_lib PRIVATE "${CMAKE_CURRENT_LIST_DIR}/sts_compat.cpp")
+target_sources(sts_lightspeed_lib PRIVATE "${CMAKE_CURRENT_LIST_DIR}/sts_patches/CombatReward.cpp")
 target_compile_features(sts_lightspeed_lib PUBLIC cxx_std_17)
 target_include_directories(sts_lightspeed_lib PUBLIC
   "${CMAKE_CURRENT_LIST_DIR}/third_party/sts_lightspeed"
