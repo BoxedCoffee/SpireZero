@@ -42,7 +42,7 @@ _fallback_log_count = 0
 
 ACT1_FLOOR_LIMIT: int = 17
 MAX_STEPS_DEFAULT: int = 1200
-STAGNATION_STEPS: int = 40
+STAGNATION_STEPS: int = int(os.environ.get("STS_STAGNATION_STEPS", "150"))
 TRUNCATION_PENALTY: float = -0.2
 
 HP_PENALTY_COEFF: float = 0.005
