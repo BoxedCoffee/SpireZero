@@ -1793,7 +1793,8 @@ public:
         }
 
         if (in_combat) {
-            const int n = std::min(bc_->cards.cardsInHand, kMaxHand);
+            const int hand_cap = static_cast<int>(bc_->cards.hand.size());
+            const int n = std::min(std::min(bc_->cards.cardsInHand, kMaxHand), hand_cap);
             for (int i = 0; i < n; ++i) {
                 const auto& c = bc_->cards.hand[i];
                 h_id(i) = static_cast<std::int32_t>(c.getId());
@@ -2787,20 +2788,26 @@ private:
         } else if (gc_.screenState == sts::ScreenState::REWARDS) {
             py::list rewards;
 
-            for (int i = 0; i < gc_.info.rewardsContainer.goldRewardCount; ++i) {
+            const int gold_cap = static_cast<int>(gc_.info.rewardsContainer.gold.size());
+            const int gold_count = std::min(gc_.info.rewardsContainer.goldRewardCount, gold_cap);
+            for (int i = 0; i < gold_count; ++i) {
                 py::dict r;
                 r["reward_type"] = "GOLD";
                 r["gold"] = gc_.info.rewardsContainer.gold[i];
                 rewards.append(r);
             }
 
-            for (int i = 0; i < gc_.info.rewardsContainer.potionCount; ++i) {
+            const int potion_cap = static_cast<int>(gc_.info.rewardsContainer.potions.size());
+            const int potion_count = std::min(gc_.info.rewardsContainer.potionCount, potion_cap);
+            for (int i = 0; i < potion_count; ++i) {
                 py::dict r;
                 r["reward_type"] = "POTION";
                 rewards.append(r);
             }
 
-            for (int i = 0; i < gc_.info.rewardsContainer.relicCount; ++i) {
+            const int relic_cap = static_cast<int>(gc_.info.rewardsContainer.relics.size());
+            const int relic_count = std::min(gc_.info.rewardsContainer.relicCount, relic_cap);
+            for (int i = 0; i < relic_count; ++i) {
                 py::dict r;
                 r["reward_type"] = "RELIC";
                 py::dict relic;
@@ -2812,7 +2819,9 @@ private:
                 rewards.append(r);
             }
 
-            for (int i = 0; i < gc_.info.rewardsContainer.cardRewardCount; ++i) {
+            const int card_cap = static_cast<int>(gc_.info.rewardsContainer.cardRewards.size());
+            const int card_count = std::min(gc_.info.rewardsContainer.cardRewardCount, card_cap);
+            for (int i = 0; i < card_count; ++i) {
                 py::dict r;
                 r["reward_type"] = "CARD";
                 rewards.append(r);
