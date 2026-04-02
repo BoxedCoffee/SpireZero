@@ -90,6 +90,7 @@ def load_policy_value_net_state_dict(model: "PolicyValueNet", state_dict: dict, 
 
 
 def sanitize_optimizer_state(optimizer: torch.optim.Optimizer) -> None:
+    moment_keys = {"exp_avg", "exp_avg_sq", "max_exp_avg_sq"}
     for group in optimizer.param_groups:
         for param in group.get("params", []):
             if not torch.is_tensor(param):
@@ -97,11 +98,23 @@ def sanitize_optimizer_state(optimizer: torch.optim.Optimizer) -> None:
             state = optimizer.state.get(param)
             if not isinstance(state, dict):
                 continue
-            for key, value in list(state.items()):
+
+            step = state.get("step")
+            if torch.is_tensor(step):
+                if step.numel() == 0:
+                    state["step"] = torch.tensor(0, dtype=torch.int64, device=step.device)
+                elif step.numel() != 1:
+                    state["step"] = torch.tensor(int(step.flatten()[0].item()), dtype=torch.int64, device=step.device)
+                elif step.ndim != 0:
+                    state["step"] = step.reshape(())
+
+            for key in moment_keys:
+                value = state.get(key)
                 if not torch.is_tensor(value):
                     continue
                 if value.shape == param.shape:
                     continue
+
                 new_value = torch.zeros_like(param, dtype=value.dtype, device=value.device)
                 if value.ndim == param.ndim and value.ndim > 0:
                     prefix_ok = True
@@ -109,10 +122,9 @@ def sanitize_optimizer_state(optimizer: torch.optim.Optimizer) -> None:
                         if value.shape[d] != param.shape[d]:
                             prefix_ok = False
                             break
-                    if prefix_ok and value.shape[-1] <= param.shape[-1]:
-                        new_value[..., : value.shape[-1]] = value
-                        state[key] = new_value
-                        continue
+                    if prefix_ok:
+                        last = min(value.shape[-1], param.shape[-1])
+                        new_value[..., :last] = value[..., :last]
                 state[key] = new_value
 
 
