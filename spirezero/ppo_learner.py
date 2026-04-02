@@ -116,7 +116,8 @@ class PPOLearner:
 
         # Normalize advantages
         adv_arr = torch.tensor(all_advantages, dtype=torch.float32, device=self.device)
-        adv_arr = (adv_arr - adv_arr.mean()) / (adv_arr.std() + 1e-8)
+        adv_std = adv_arr.std().clamp(min=1e-4)
+        adv_arr = (adv_arr - adv_arr.mean()) / (adv_std + 1e-8)
 
         ret_arr = torch.tensor(all_returns, dtype=torch.float32, device=self.device)
         old_log_probs = torch.tensor(

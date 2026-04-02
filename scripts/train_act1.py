@@ -254,8 +254,12 @@ def load_checkpoint(path: Path, model: torch.nn.Module, learner: PPOLearner) -> 
     if "optimizer_state" in ckpt:
         try:
             learner.optimizer.load_state_dict(ckpt["optimizer_state"])
-        except Exception:
-            pass   # optimizer state mismatch is non-fatal (e.g. init from combat ckpt)
+            for state in learner.optimizer.state.values():
+                for k, v in list(state.items()):
+                    if torch.is_tensor(v):
+                        state[k] = v.to(learner.device)
+        except Exception as e:
+            raise RuntimeError(f"Failed to load optimizer_state from checkpoint: {e}") from e
     learner.step = ckpt.get("ppo_step", 0)
     learner._win_history = ckpt.get("win_history", [])
     learner._win_rate = ckpt.get("win_rate", 0.0)
@@ -405,7 +409,8 @@ def _ppo_update_act1(
     device = learner.device
 
     adv_arr = torch.tensor(all_advantages, dtype=torch.float32, device=device)
-    adv_arr = (adv_arr - adv_arr.mean()) / (adv_arr.std() + 1e-8)
+    adv_std = adv_arr.std().clamp(min=1e-4)
+    adv_arr = (adv_arr - adv_arr.mean()) / (adv_std + 1e-8)
 
     ret_arr = torch.tensor(all_returns, dtype=torch.float32, device=device)
     old_lp_arr = torch.tensor(
