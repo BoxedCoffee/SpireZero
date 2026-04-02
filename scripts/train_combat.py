@@ -30,7 +30,7 @@ import torch
 import lightspeed_core
 from spirezero.self_play_combat import CombatLibrary, play_combat_episode
 from spirezero.ppo_learner import PPOConfig, PPOLearner
-from spirezero.network import PolicyValueNet, load_policy_value_net_state_dict
+from spirezero.network import PolicyValueNet, load_policy_value_net_state_dict, sanitize_optimizer_state
 
 
 # ---------------------------------------------------------------------------
@@ -80,6 +80,7 @@ def load_checkpoint(
     load_policy_value_net_state_dict(model, ckpt["model_state"], strict=True)
     if optimizer and "optimizer_state" in ckpt:
         optimizer.load_state_dict(ckpt["optimizer_state"])
+        sanitize_optimizer_state(optimizer)
     learner.step = ckpt.get("ppo_step", 0)
     learner._win_history = ckpt.get("win_history", [])
     learner._win_rate = ckpt.get("win_rate", 0.0)

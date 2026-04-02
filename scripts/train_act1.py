@@ -51,7 +51,7 @@ from spirezero.distributed import (
     copy_weights_to_shared,
     copy_weights_from_shared,
 )
-from spirezero.network import PolicyValueNet, load_policy_value_net_state_dict
+from spirezero.network import PolicyValueNet, load_policy_value_net_state_dict, sanitize_optimizer_state
 from spirezero.ppo_learner import PPOConfig, PPOLearner
 from spirezero.self_play_act1 import Act1Episode, play_act1_episode, compute_act1_returns
 from spirezero.self_play_combat import CombatEpisode, Transition
@@ -263,6 +263,7 @@ def load_checkpoint(path: Path, model: torch.nn.Module, learner: PPOLearner) -> 
                 for k, v in list(state.items()):
                     if torch.is_tensor(v):
                         state[k] = v.to(learner.device)
+            sanitize_optimizer_state(learner.optimizer)
         except Exception as e:
             raise RuntimeError(f"Failed to load optimizer_state from checkpoint: {e}") from e
     learner.step = ckpt.get("ppo_step", 0)

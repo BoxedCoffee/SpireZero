@@ -89,6 +89,33 @@ def load_policy_value_net_state_dict(model: "PolicyValueNet", state_dict: dict, 
     return model.load_state_dict(state_dict, strict=strict)
 
 
+def sanitize_optimizer_state(optimizer: torch.optim.Optimizer) -> None:
+    for group in optimizer.param_groups:
+        for param in group.get("params", []):
+            if not torch.is_tensor(param):
+                continue
+            state = optimizer.state.get(param)
+            if not isinstance(state, dict):
+                continue
+            for key, value in list(state.items()):
+                if not torch.is_tensor(value):
+                    continue
+                if value.shape == param.shape:
+                    continue
+                new_value = torch.zeros_like(param, dtype=value.dtype, device=value.device)
+                if value.ndim == param.ndim and value.ndim > 0:
+                    prefix_ok = True
+                    for d in range(value.ndim - 1):
+                        if value.shape[d] != param.shape[d]:
+                            prefix_ok = False
+                            break
+                    if prefix_ok and value.shape[-1] <= param.shape[-1]:
+                        new_value[..., : value.shape[-1]] = value
+                        state[key] = new_value
+                        continue
+                state[key] = new_value
+
+
 class PolicyValueNet(nn.Module):
     def __init__(
         self,
