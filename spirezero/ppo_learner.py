@@ -94,7 +94,6 @@ class PPOLearner:
         Run PPO update on a batch of episodes.
         Returns dict of scalar losses for logging.
         """
-        # Compute GAE advantages for all episodes
         all_transitions: list[Transition] = []
         all_advantages: list[float] = []
         all_returns: list[float] = []
@@ -110,64 +109,80 @@ class PPOLearner:
             all_advantages.extend(advs)
             all_returns.extend(rets)
 
-        n = len(all_transitions)
+        if not all_transitions:
+            return {}
+
+        return self.update_from_transitions(
+            transitions=all_transitions,
+            advantages=all_advantages,
+            returns=all_returns,
+        )
+
+    def update_from_transitions(
+        self,
+        *,
+        transitions: list[Transition],
+        advantages: list[float],
+        returns: list[float],
+    ) -> dict[str, float]:
+        n = len(transitions)
         if n == 0:
             return {}
 
-        # Normalize advantages
-        adv_arr = torch.tensor(all_advantages, dtype=torch.float32, device=self.device)
+        adv_arr = torch.tensor(advantages, dtype=torch.float32, device=self.device)
         adv_std = adv_arr.std().clamp(min=1e-4)
         adv_arr = (adv_arr - adv_arr.mean()) / (adv_std + 1e-8)
 
-        ret_arr = torch.tensor(all_returns, dtype=torch.float32, device=self.device)
+        ret_arr = torch.tensor(returns, dtype=torch.float32, device=self.device)
         old_log_probs = torch.tensor(
-            [t.log_prob for t in all_transitions],
-            dtype=torch.float32, device=self.device
+            [t.log_prob for t in transitions],
+            dtype=torch.float32, device=self.device,
         )
         actions_arr = torch.tensor(
-            [t.action for t in all_transitions],
-            dtype=torch.long, device=self.device
+            [t.action for t in transitions],
+            dtype=torch.long, device=self.device,
         )
         heuristic_arr = torch.tensor(
-            [t.heuristic_action for t in all_transitions],
-            dtype=torch.long, device=self.device
+            [t.heuristic_action for t in transitions],
+            dtype=torch.long, device=self.device,
         )
 
-        # Pre-stack legal masks
         legal_masks = torch.stack([
             torch.from_numpy(t.legal_mask).to(self.device)
-            for t in all_transitions
-        ])  # [N, action_space]
+            for t in transitions
+        ])
 
+        cfg = self.cfg
         c_bc = self.bc_coefficient()
 
         total_losses = {
-            "policy": 0.0, "value": 0.0,
-            "entropy": 0.0, "bc": 0.0, "total": 0.0
+            "policy": 0.0,
+            "value": 0.0,
+            "entropy": 0.0,
+            "bc": 0.0,
+            "total": 0.0,
+            "approx_kl": 0.0,
+            "clip_frac": 0.0,
         }
         update_count = 0
 
         self.model.train()
 
-        for _ in range(self.cfg.epochs_per_batch):
-            # Shuffle indices for minibatch sampling
+        for _ in range(cfg.epochs_per_batch):
             indices = list(range(n))
             random.shuffle(indices)
 
-            for start in range(0, n, self.cfg.minibatch_size):
-                mb_idx = indices[start: start + self.cfg.minibatch_size]
+            for start in range(0, n, cfg.minibatch_size):
+                mb_idx = indices[start: start + cfg.minibatch_size]
                 if len(mb_idx) == 0:
                     continue
 
-                mb_transitions = [all_transitions[i] for i in mb_idx]
-
-                # Stack obs tensors for this minibatch
+                mb_transitions = [transitions[i] for i in mb_idx]
                 try:
                     batched_tensors = _stack_obs_tensors(mb_transitions, self.device)
                 except Exception:
                     continue
 
-                # Forward pass — PolicyValueNet uses keyword-only arguments
                 policy_logits, value_pred = self.model(**batched_tensors)
                 policy_logits = policy_logits.squeeze(1) if policy_logits.dim() == 3 else policy_logits
                 value_pred = value_pred.squeeze(-1)
@@ -179,48 +194,40 @@ class PPOLearner:
                 mb_actions = actions_arr[mb_idx]
                 mb_heuristic = heuristic_arr[mb_idx]
 
-                # Mask illegal actions
                 masked_logits = policy_logits.masked_fill(~mb_legal, float("-inf"))
                 log_probs_all = F.log_softmax(masked_logits, dim=-1)
                 probs_all = F.softmax(masked_logits, dim=-1)
 
-                # Action log probs
                 new_log_probs = log_probs_all.gather(1, mb_actions.unsqueeze(1)).squeeze(1)
 
-                # PPO clipped surrogate — clamp log-ratio before exp to prevent inf/NaN
                 log_ratio = (new_log_probs - mb_old_lp).clamp(-10.0, 10.0)
                 ratio = torch.exp(log_ratio)
+                clip_mask = (ratio > (1 + cfg.clip_eps)) | (ratio < (1 - cfg.clip_eps))
+                clip_frac = clip_mask.to(torch.float32).mean()
                 surr1 = ratio * mb_adv
-                surr2 = torch.clamp(ratio, 1 - self.cfg.clip_eps, 1 + self.cfg.clip_eps) * mb_adv
+                surr2 = torch.clamp(ratio, 1 - cfg.clip_eps, 1 + cfg.clip_eps) * mb_adv
                 policy_loss = -torch.min(surr1, surr2).mean()
 
-                # Value loss
                 value_loss = F.mse_loss(value_pred, mb_ret)
-
-                # Entropy bonus
                 entropy = -(probs_all * log_probs_all.clamp(min=-20)).sum(dim=-1).mean()
 
-                # BC auxiliary loss (cross-entropy against heuristic targets)
                 if c_bc > 0:
                     bc_loss = F.cross_entropy(masked_logits, mb_heuristic)
                 else:
                     bc_loss = torch.tensor(0.0, device=self.device)
 
-                # Total loss
                 loss = (
                     policy_loss
-                    + self.cfg.c_value * value_loss
-                    - self.cfg.c_entropy * entropy
+                    + cfg.c_value * value_loss
+                    - cfg.c_entropy * entropy
                     + c_bc * bc_loss
                 )
 
-                # Skip update if any loss term is non-finite
                 if not torch.isfinite(loss):
                     continue
 
                 self.optimizer.zero_grad()
                 loss.backward()
-                # Check for NaN gradients before stepping
                 has_nan_grad = any(
                     p.grad is not None and not torch.isfinite(p.grad).all()
                     for p in self.model.parameters()
@@ -229,7 +236,7 @@ class PPOLearner:
                     self.optimizer.zero_grad()
                     continue
                 torch.nn.utils.clip_grad_norm_(
-                    self.model.parameters(), self.cfg.max_grad_norm
+                    self.model.parameters(), cfg.max_grad_norm
                 )
                 self.optimizer.step()
                 self.step += 1
@@ -239,6 +246,8 @@ class PPOLearner:
                 total_losses["entropy"] += entropy.item()
                 total_losses["bc"] += bc_loss.item()
                 total_losses["total"] += loss.item()
+                total_losses["approx_kl"] += (mb_old_lp - new_log_probs).mean().item()
+                total_losses["clip_frac"] += clip_frac.item()
                 update_count += 1
 
         if update_count > 0:

@@ -52,7 +52,7 @@ from spirezero.distributed import (
     copy_weights_from_shared,
 )
 from spirezero.network import PolicyValueNet
-from spirezero.ppo_learner import PPOConfig, PPOLearner, _stack_obs_tensors
+from spirezero.ppo_learner import PPOConfig, PPOLearner
 from spirezero.self_play_act1 import Act1Episode, play_act1_episode, compute_act1_returns
 from spirezero.self_play_combat import CombatEpisode, Transition
 
@@ -402,118 +402,14 @@ def _ppo_update_act1(
         all_advantages.extend(advantages)
         all_returns.extend(returns)
 
-    n = len(all_transitions)
-    if n == 0:
+    if not all_transitions:
         return {}
 
-    device = learner.device
-
-    adv_arr = torch.tensor(all_advantages, dtype=torch.float32, device=device)
-    adv_std = adv_arr.std().clamp(min=1e-4)
-    adv_arr = (adv_arr - adv_arr.mean()) / (adv_std + 1e-8)
-
-    ret_arr = torch.tensor(all_returns, dtype=torch.float32, device=device)
-    old_lp_arr = torch.tensor(
-        [t.log_prob for t in all_transitions], dtype=torch.float32, device=device
+    return learner.update_from_transitions(
+        transitions=all_transitions,
+        advantages=all_advantages,
+        returns=all_returns,
     )
-    actions_arr = torch.tensor(
-        [t.action for t in all_transitions], dtype=torch.long, device=device
-    )
-    legal_masks = torch.stack([
-        torch.from_numpy(t.legal_mask).to(device) for t in all_transitions
-    ])
-
-    import torch.nn.functional as F
-    import random
-
-    cfg = learner.cfg
-    total_losses = {
-        "policy": 0.0,
-        "value": 0.0,
-        "entropy": 0.0,
-        "total": 0.0,
-        "approx_kl": 0.0,
-        "clip_frac": 0.0,
-    }
-    update_count = 0
-
-    learner.model.train()
-
-    for _ in range(cfg.epochs_per_batch):
-        indices = list(range(n))
-        random.shuffle(indices)
-
-        for start in range(0, n, cfg.minibatch_size):
-            mb_idx = indices[start: start + cfg.minibatch_size]
-            if not mb_idx:
-                continue
-
-            mb_transitions = [all_transitions[i] for i in mb_idx]
-            try:
-                batched = _stack_obs_tensors(mb_transitions, device)
-            except Exception:
-                continue
-
-            policy_logits, value_pred = learner.model(**batched)
-            policy_logits = policy_logits.squeeze(1) if policy_logits.dim() == 3 else policy_logits
-            value_pred = value_pred.squeeze(-1)
-
-            mb_legal = legal_masks[mb_idx]
-            mb_adv = adv_arr[mb_idx]
-            mb_ret = ret_arr[mb_idx]
-            mb_old_lp = old_lp_arr[mb_idx]
-            mb_actions = actions_arr[mb_idx]
-
-            masked_logits = policy_logits.masked_fill(~mb_legal, float("-inf"))
-            log_probs_all = F.log_softmax(masked_logits, dim=-1)
-            probs_all = F.softmax(masked_logits, dim=-1)
-
-            new_lp = log_probs_all.gather(1, mb_actions.unsqueeze(1)).squeeze(1)
-
-            log_ratio = (new_lp - mb_old_lp).clamp(-10.0, 10.0)
-            ratio = torch.exp(log_ratio)
-            clip_mask = (ratio > (1 + cfg.clip_eps)) | (ratio < (1 - cfg.clip_eps))
-            clip_frac = clip_mask.to(torch.float32).mean()
-            surr1 = ratio * mb_adv
-            surr2 = torch.clamp(ratio, 1 - cfg.clip_eps, 1 + cfg.clip_eps) * mb_adv
-            policy_loss = -torch.min(surr1, surr2).mean()
-
-            value_loss = F.mse_loss(value_pred, mb_ret)
-            entropy = -(probs_all * log_probs_all.clamp(min=-20)).sum(dim=-1).mean()
-            loss = policy_loss + cfg.c_value * value_loss - cfg.c_entropy * entropy
-
-            if not torch.isfinite(loss):
-                continue
-
-            learner.optimizer.zero_grad()
-            loss.backward()
-
-            has_nan = any(
-                p.grad is not None and not torch.isfinite(p.grad).all()
-                for p in learner.model.parameters()
-            )
-            if has_nan:
-                learner.optimizer.zero_grad()
-                continue
-
-            torch.nn.utils.clip_grad_norm_(learner.model.parameters(), cfg.max_grad_norm)
-            learner.optimizer.step()
-            learner.step += 1
-
-            total_losses["policy"] += policy_loss.item()
-            total_losses["value"] += value_loss.item()
-            total_losses["entropy"] += entropy.item()
-            total_losses["total"] += loss.item()
-            total_losses["approx_kl"] += (mb_old_lp - new_lp).mean().item()
-            total_losses["clip_frac"] += clip_frac.item()
-            update_count += 1
-
-    if update_count > 0:
-        for k in total_losses:
-            total_losses[k] /= update_count
-
-    total_losses["win_rate"] = learner._win_rate
-    return total_losses
 
 
 # ---------------------------------------------------------------------------
