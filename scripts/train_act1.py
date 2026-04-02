@@ -69,6 +69,9 @@ def _append_jsonl(path: Path, row: dict[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as f:
         f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        f.flush()
+        if os.environ.get("STS_METRICS_FSYNC"):
+            os.fsync(f.fileno())
 
 
 def _load_eval_seeds(path: str) -> list[int]:
