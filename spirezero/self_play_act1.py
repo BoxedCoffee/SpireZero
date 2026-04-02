@@ -42,6 +42,8 @@ _fallback_log_count = 0
 
 ACT1_FLOOR_LIMIT: int = 17
 MAX_STEPS_DEFAULT: int = 1200
+STAGNATION_STEPS: int = 40
+TRUNCATION_PENALTY: float = -0.2
 
 HP_PENALTY_COEFF: float = 0.005
 FLOOR_REWARD_PER_FLOOR: float = 0.5 / float(ACT1_FLOOR_LIMIT)
@@ -192,6 +194,9 @@ def play_act1_episode(
     prev_in_combat = isinstance(obs.get("combat_state"), dict)
     prev_room_type = str(obs.get("room_type", "")).upper()
 
+    stagnant_steps = 0
+    last_total_hp: int | None = None
+
     episode.hp_start = prev_hp
     episode.floor_reached = prev_floor
 
@@ -199,6 +204,32 @@ def play_act1_episode(
 
     for _step in range(max_steps):
         obs = _obs_v1(env)
+
+        combat_state = obs.get("combat_state")
+        if isinstance(combat_state, dict):
+            monsters = combat_state.get("monsters")
+            total_monster_hp = 0
+            if isinstance(monsters, list):
+                for m in monsters:
+                    if not isinstance(m, dict):
+                        continue
+                    if bool(m.get("is_gone", False)) or bool(m.get("is_dead", False)) or bool(m.get("half_dead", False)):
+                        continue
+                    mhp = m.get("current_hp")
+                    if isinstance(mhp, int) and mhp > 0:
+                        total_monster_hp += int(mhp)
+            total_hp = int(obs.get("current_hp") or 0) + int(total_monster_hp)
+            if last_total_hp is None:
+                last_total_hp = total_hp
+                stagnant_steps = 0
+            elif total_hp == last_total_hp:
+                stagnant_steps += 1
+            else:
+                stagnant_steps = 0
+                last_total_hp = total_hp
+        else:
+            stagnant_steps = 0
+            last_total_hp = None
 
         # Terminal checks
         if env.is_terminal(obs):
@@ -318,6 +349,11 @@ def play_act1_episode(
             reward = shaped + bonus
             done = False
 
+        if (not done) and stagnant_steps >= STAGNATION_STEPS:
+            reward = float(reward) + float(TRUNCATION_PENALTY)
+            done = True
+            episode.truncated = True
+
         episode.transitions.append(Transition(
             obs_tensors=tensors,
             action=action,
@@ -342,6 +378,10 @@ def play_act1_episode(
 
     else:
         episode.truncated = True
+        if episode.transitions:
+            t = episode.transitions[-1]
+            t.reward = float(np.clip(float(t.reward) + float(TRUNCATION_PENALTY), -2.0, 2.0))
+            t.done = True
 
     episode.floor_reached = prev_floor
     episode.hp_end = prev_hp
