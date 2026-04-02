@@ -70,6 +70,7 @@ class Act1Episode:
     gold_end: int = 0
     terminal_screen: str = ""
     truncated: bool = False
+    worker_id: int = -1
 
 
 # ---------------------------------------------------------------------------

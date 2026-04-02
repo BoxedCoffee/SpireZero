@@ -561,13 +561,16 @@ def main() -> None:
         stop_flag = mp.Value("i", 0)
         episode_queue: mp.Queue = mp.Queue(maxsize=max(1, int(args.num_workers) * int(args.queue_mult)))
 
+        next_seed: dict[int, int] = {}
+
         def _start_worker(wid: int) -> mp.Process:
             p = mp.Process(
                 target=_worker_fn,
                 args=(
                     wid, shared_state, version_counter, stop_flag,
                     episode_queue, args.char_class, args.ascension, args.max_steps,
-                    seed_offset,
+                    next_seed.get(wid, seed_offset + wid * 200_000),
+                    str(ckpt_dir),
                 ),
                 daemon=True,
             )
@@ -576,6 +579,8 @@ def main() -> None:
 
         workers: dict[int, mp.Process] = {}
         seed_offset = int(start_episode) * 7 + 42
+        for wid in range(args.num_workers):
+            next_seed[wid] = seed_offset + wid * 200_000
         for wid in range(args.num_workers):
             workers[wid] = _start_worker(wid)
 
@@ -600,6 +605,11 @@ def main() -> None:
                     except Exception:
                         continue
                     if item is not None:
+                        wid = getattr(item, "worker_id", -1)
+                        if isinstance(wid, int) and wid in next_seed:
+                            s = getattr(item, "seed", None)
+                            if isinstance(s, int):
+                                next_seed[wid] = int(s) + 1
                         batch.append(item)
 
                 losses = _ppo_update_act1(learner, batch, args.gamma, args.lam)
