@@ -1002,6 +1002,61 @@ public:
         }
 
         if (gc_.screenState == sts::ScreenState::EVENT_SCREEN) {
+            if (gc_.curEvent == sts::Event::MATCH_AND_KEEP) {
+                if (event_leave_pending_) {
+                    if (action_index != kEventOffset) {
+                        invalid(action_index);
+                    }
+                    event_leave_pending_ = false;
+                    gc_.screenState = sts::ScreenState::MAP_SCREEN;
+                    sync_battle_state();
+                    return;
+                }
+                if (!(kGridSelectOffset <= action_index && action_index < (kGridSelectOffset + kMaxGridCards))) {
+                    invalid(action_index);
+                }
+                const int idx = action_index - kGridSelectOffset;
+                if (idx < 0 || idx >= gc_.info.toSelectCards.size()) {
+                    invalid(action_index);
+                }
+                if (gc_.info.toSelectCards[idx].deckIdx == 0) {
+                    invalid(action_index);
+                }
+
+                if (match_keep_first_idx_ < 0) {
+                    match_keep_first_idx_ = idx;
+                    sync_battle_state();
+                    return;
+                }
+
+                const int idx1 = match_keep_first_idx_;
+                const int idx2 = idx;
+                if (idx1 == idx2) {
+                    invalid(action_index);
+                }
+
+                const auto id1 = gc_.info.toSelectCards[idx1].card.id;
+                const auto id2 = gc_.info.toSelectCards[idx2].card.id;
+                match_keep_first_idx_ = -1;
+
+                gc_.chooseMatchAndKeepCards(idx1, idx2);
+
+                if (id1 != id2) {
+                    if (idx1 >= 0 && idx1 < gc_.info.toSelectCards.size() && gc_.info.toSelectCards[idx1].deckIdx == 1) {
+                        gc_.info.toSelectCards[idx1].deckIdx = -1;
+                    }
+                    if (idx2 >= 0 && idx2 < gc_.info.toSelectCards.size() && gc_.info.toSelectCards[idx2].deckIdx == 1) {
+                        gc_.info.toSelectCards[idx2].deckIdx = -1;
+                    }
+                }
+
+                if (gc_.screenState == sts::ScreenState::MAP_SCREEN) {
+                    event_leave_pending_ = true;
+                    gc_.screenState = sts::ScreenState::EVENT_SCREEN;
+                }
+                sync_battle_state();
+                return;
+            }
             if (!(kEventOffset <= action_index && action_index < (kEventOffset + kMaxEventOptions))) {
                 invalid(action_index);
             }
@@ -1364,6 +1419,32 @@ public:
         } else if (card_reward_open_) {
             d["screen_type"] = "CARD_REWARD";
             d["screen_state"] = build_card_reward_screen_state();
+        } else if (gc_.screenState == sts::ScreenState::EVENT_SCREEN && gc_.curEvent == sts::Event::MATCH_AND_KEEP && gc_.info.eventData > 0) {
+            d["screen_type"] = "GRID";
+            py::dict ss;
+            py::list cards;
+            const int n = std::min(static_cast<int>(gc_.info.toSelectCards.size()), 12);
+            for (int i = 0; i < n; ++i) {
+                py::dict c;
+                c["uuid"] = i;
+                c["id"] = sts::getCardStringId(gc_.info.toSelectCards[i].card.id);
+                c["matched"] = (gc_.info.toSelectCards[i].deckIdx == 0);
+                cards.append(c);
+            }
+            ss["cards"] = cards;
+
+            py::list selected;
+            if (match_keep_first_idx_ >= 0) {
+                py::dict c;
+                c["uuid"] = match_keep_first_idx_;
+                selected.append(c);
+            }
+            ss["selected_cards"] = selected;
+            ss["num_cards"] = 2;
+            ss["any_number"] = false;
+            ss["confirm_up"] = false;
+            ss["cancel_available"] = false;
+            d["screen_state"] = ss;
         } else {
             d["screen_type"] = screen_type_from_state(gc_.screenState);
             d["screen_state"] = build_screen_state_dict();
@@ -1582,6 +1663,7 @@ public:
         bridge["grid_confirm_up"] = grid_confirm_up_;
         bridge["grid_selected_idx"] = grid_selected_idx_;
         bridge["grid_from_rest"] = grid_from_rest_;
+        bridge["match_keep_first_idx"] = match_keep_first_idx_;
         bridge["campfire_proceed_pending"] = campfire_proceed_pending_;
         bridge["battle_card_selected_idx"] = battle_card_selected_idx_;
         bridge["battle_card_confirm_up"] = battle_card_confirm_up_;
@@ -1648,6 +1730,7 @@ public:
         grid_confirm_up_ = bridge.value("grid_confirm_up", false);
         grid_selected_idx_ = bridge.value("grid_selected_idx", -1);
         grid_from_rest_ = bridge.value("grid_from_rest", false);
+        match_keep_first_idx_ = bridge.value("match_keep_first_idx", -1);
         campfire_proceed_pending_ = bridge.value("campfire_proceed_pending", false);
         battle_card_selected_idx_ = bridge.value("battle_card_selected_idx", -1);
         battle_card_confirm_up_ = bridge.value("battle_card_confirm_up", false);
@@ -2154,6 +2237,7 @@ private:
     bool grid_confirm_up_ = false;
     int grid_selected_idx_ = -1;
     bool grid_from_rest_ = false;
+    int match_keep_first_idx_ = -1;
     bool campfire_proceed_pending_ = false;
 
     int battle_card_selected_idx_ = -1;
