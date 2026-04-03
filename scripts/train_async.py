@@ -11,6 +11,8 @@ if "--cuda-launch-blocking" in sys.argv:
 
 import torch.multiprocessing as mp
 
+import threading
+
 repo_root = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(repo_root))
 
@@ -163,6 +165,45 @@ def main() -> None:
         p.start()
         actors.append(p)
         print("Spawned actor", actor_id, "pid=", p.pid)
+
+    def _respawn_actor(actor_id: int) -> mp.Process:
+        p = mp.Process(
+            target=actor_worker,
+            args=(
+                actor_id,
+                mcts_config,
+                episode_queue,
+                shared_state,
+                version_counter,
+                stop_flag,
+                lock,
+                float(args.temperature_start),
+                float(args.temperature_end),
+                int(args.temperature_decay_versions),
+            ),
+            daemon=True,
+            name=f"actor_{actor_id}",
+        )
+        p.start()
+        return p
+
+    def _monitor_actors() -> None:
+        while not bool(stop_flag.value):
+            for i, p in enumerate(list(actors)):
+                if not p.is_alive():
+                    code = p.exitcode
+                    actor_id = i
+                    try:
+                        actors[i] = _respawn_actor(actor_id)
+                        print(f"[System] actor {actor_id} died (exitcode={code}); respawned pid={actors[i].pid}")
+                    except Exception:
+                        pass
+            try:
+                threading.Event().wait(1.0)
+            except Exception:
+                pass
+
+    threading.Thread(target=_monitor_actors, daemon=True).start()
 
     try:
         learner_worker(

@@ -89,6 +89,12 @@ def play_episode(
     rng = random.Random(int(mcts_config.seed))
     env.reset_tensor_v1(seed=int(mcts_config.seed), character_class="ironclad", ascension=0)
 
+    async_stagnation_steps = int(np.clip(float(os.environ.get("STS_ASYNC_STAGNATION_STEPS", "50")), 0.0, 10_000.0))
+    async_stagnation_terminal = float(os.environ.get("STS_ASYNC_STAGNATION_TERMINAL", "-0.2"))
+    stagnant_steps = 0
+    last_total_hp: int | None = None
+    forced_terminal: float | None = None
+
     max_steps = 2000
     if mcts_config.max_steps is not None:
         max_steps = min(max_steps, int(mcts_config.max_steps))
@@ -124,6 +130,36 @@ def play_episode(
         if step_count >= max_steps:
             break
 
+        in_combat = isinstance(obs.get("combat_state"), dict)
+        if in_combat and async_stagnation_steps > 0:
+            monsters = (obs.get("combat_state") or {}).get("monsters")
+            total_monster_hp = 0
+            if isinstance(monsters, list):
+                for m in monsters:
+                    if not isinstance(m, dict):
+                        continue
+                    if bool(m.get("is_gone", False)) or bool(m.get("is_dead", False)) or bool(m.get("half_dead", False)):
+                        continue
+                    mhp = m.get("current_hp")
+                    if isinstance(mhp, int) and mhp > 0:
+                        total_monster_hp += int(mhp)
+            total_hp = int(obs.get("current_hp") or 0) + int(total_monster_hp)
+            if last_total_hp is None:
+                last_total_hp = total_hp
+                stagnant_steps = 0
+            elif total_hp == last_total_hp:
+                stagnant_steps += 1
+            else:
+                stagnant_steps = 0
+                last_total_hp = total_hp
+
+            if stagnant_steps >= async_stagnation_steps:
+                forced_terminal = async_stagnation_terminal
+                break
+        else:
+            stagnant_steps = 0
+            last_total_hp = None
+
         if trace is not None:
             trace.append(str(obs.get("screen_type", "")))
 
@@ -132,7 +168,6 @@ def play_episode(
         if legal.size <= 0:
             break
 
-        in_combat = isinstance(obs.get("combat_state"), dict)
         root_bytes: bytes | None = None
         if in_combat:
             try:
@@ -295,10 +330,12 @@ def play_episode(
     if env.is_terminal(obs):
         st = str(obs.get("screen_type", "")).upper()
         terminal = -1.0 if st == "GAME_OVER" else 1.0
+    elif forced_terminal is not None:
+        terminal = float(forced_terminal)
 
     if episode:
         gamma = 0.99
-        done = bool(env.is_terminal(obs))
+        done = bool(env.is_terminal(obs) or (forced_terminal is not None))
         sparse_G = float(terminal) if done else 0.0
         shaped_G = float(terminal) if done else 0.0
 
