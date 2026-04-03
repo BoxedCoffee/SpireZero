@@ -164,11 +164,15 @@ class NeuralMCTS:
         sim: Any,
         model: Any | None = None,
         c_puct: float = 1.5,
+        dirichlet_alpha: float = 0.3,
+        dirichlet_epsilon: float = 0.25,
         rng: random.Random | None = None,
     ) -> None:
         self._sim = sim
         self._model = model
         self._c_puct = float(c_puct)
+        self._dirichlet_alpha = float(dirichlet_alpha)
+        self._dirichlet_epsilon = float(dirichlet_epsilon)
         self._rng = rng or random.Random(0)
         self._buffers = TensorV1Buffers.allocate()
         self._buffers_v2 = TensorV2Buffers.allocate()
@@ -228,14 +232,15 @@ class NeuralMCTS:
         if bool(add_dirichlet_noise):
             legal = priors.nonzero()[0]
             if int(legal.size) > 1:
-                alpha = 0.15
-                epsilon = 0.25
-                np_rng = np.random.default_rng(int(self._rng.randint(0, 2**32 - 1)))
-                noise = np_rng.dirichlet([alpha] * int(legal.size)).astype(np.float32)
-                priors[legal] = (1.0 - float(epsilon)) * priors[legal] + float(epsilon) * noise
-                s = float(priors.sum())
-                if s > 0.0:
-                    priors = priors / s
+                alpha = float(self._dirichlet_alpha)
+                epsilon = float(self._dirichlet_epsilon)
+                if epsilon > 0.0 and alpha > 0.0:
+                    np_rng = np.random.default_rng(int(self._rng.randint(0, 2**32 - 1)))
+                    noise = np_rng.dirichlet([alpha] * int(legal.size)).astype(np.float32)
+                    priors[legal] = (1.0 - float(epsilon)) * priors[legal] + float(epsilon) * noise
+                    s = float(priors.sum())
+                    if s > 0.0:
+                        priors = priors / s
 
         for action in priors.nonzero()[0]:
             a = int(action)
