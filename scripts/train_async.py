@@ -15,7 +15,7 @@ repo_root = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(repo_root))
 
 from spirezero.distributed import actor_worker, learner_worker, make_shared_state
-from spirezero.network import PolicyValueNet
+from spirezero.network import PolicyValueNet, load_policy_value_net_state_dict
 from spirezero.self_play import MCTSConfig
 
 
@@ -32,6 +32,7 @@ def main() -> None:
     parser.add_argument("--profile-time", type=float, default=0.0)
     parser.add_argument("--checkpoint-every", type=int, default=500)
     parser.add_argument("--checkpoint-path", type=str, default="checkpoints/latest.pt")
+    parser.add_argument("--init-from", type=str, default="")
     parser.add_argument("--log-dir", type=str, default="runs/run_02")
     parser.add_argument("--torch-threads", type=int, default=4)
     parser.add_argument("--torch-interop-threads", type=int, default=1)
@@ -78,21 +79,37 @@ def main() -> None:
 
     shared_state = make_shared_state(PolicyValueNet())
 
+    def _load_weights(path: Path) -> None:
+        import torch
+
+        ckpt = torch.load(path, map_location="cpu", weights_only=False)
+        model_sd = None
+        if isinstance(ckpt, dict):
+            model_sd = ckpt.get("model")
+            if not isinstance(model_sd, dict):
+                model_sd = ckpt.get("model_state")
+        if not isinstance(model_sd, dict):
+            return
+
+        tmp_model = PolicyValueNet().to(torch.device("cpu"))
+        load_policy_value_net_state_dict(tmp_model, model_sd, strict=False)
+        sd = tmp_model.state_dict()
+        for key, t in shared_state.items():
+            if key in sd:
+                t.copy_(sd[key].detach().cpu())
+
+        if isinstance(ckpt, dict) and "version" in ckpt:
+            version_counter.value = int(ckpt["version"])
+
     checkpoint_path = str(args.checkpoint_path)
     if checkpoint_path:
         p = Path(checkpoint_path)
         if p.exists():
-            import torch
-
-            ckpt = torch.load(p, map_location="cpu")
-            if isinstance(ckpt, dict):
-                model_sd = ckpt.get("model")
-                if isinstance(model_sd, dict):
-                    for key, t in shared_state.items():
-                        if key in model_sd:
-                            t.copy_(model_sd[key].detach().cpu())
-                if "version" in ckpt:
-                    version_counter.value = int(ckpt["version"])
+            _load_weights(p)
+        elif isinstance(args.init_from, str) and args.init_from.strip():
+            init_p = Path(args.init_from)
+            if init_p.exists():
+                _load_weights(init_p)
 
     learner_config = {
         "batch_size": int(args.batch_size),
