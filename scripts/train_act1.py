@@ -490,6 +490,8 @@ def main() -> None:
     else:
         metrics_jsonl_path = None
 
+    log(f"cwd={Path.cwd()} ckpt_dir={ckpt_dir.resolve()} metrics_jsonl={metrics_jsonl_path}")
+
     eval_seeds: list[int] | None = None
     if args.eval_seeds:
         eval_seeds = _load_eval_seeds(str(args.eval_seeds))
