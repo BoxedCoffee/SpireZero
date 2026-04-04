@@ -159,6 +159,7 @@ def learner_worker(
     checkpoint_every = int(
         getattr(learner_config, "checkpoint_every", 0) or learner_config.get("checkpoint_every", 500)
     )
+    backup_every = int(getattr(learner_config, "backup_every", 0) or learner_config.get("backup_every", 0))
     checkpoint_path = str(
         getattr(learner_config, "checkpoint_path", "") or learner_config.get("checkpoint_path", "checkpoints/latest.pt")
     )
@@ -307,6 +308,23 @@ def learner_worker(
                     version=int(version_counter.value),
                     step=step,
                 )
+
+                if backup_every > 0 and step % int(backup_every) == 0:
+                    import pathlib
+
+                    base = pathlib.Path(checkpoint_path)
+                    backup_dir = base.parent
+                    stem = base.stem
+                    suffix = base.suffix or ".pt"
+                    backup_path = str(backup_dir / f"{stem}_backup_{step}{suffix}")
+                    save_checkpoint(
+                        backup_path,
+                        network=model,
+                        optimizer=optimizer,
+                        scheduler=scheduler,
+                        version=int(version_counter.value),
+                        step=step,
+                    )
 
             if publish_every > 0 and step % publish_every == 0 and step != last_publish:
                 if lock is None:

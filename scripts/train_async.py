@@ -34,6 +34,7 @@ def main() -> None:
     parser.add_argument("--profile-time", type=float, default=0.0)
     parser.add_argument("--checkpoint-every", type=int, default=500)
     parser.add_argument("--checkpoint-path", type=str, default="checkpoints/latest.pt")
+    parser.add_argument("--backup-every", type=int, default=5000)
     parser.add_argument("--init-from", type=str, default="")
     parser.add_argument("--log-dir", type=str, default="runs/run_02")
     parser.add_argument("--torch-threads", type=int, default=4)
@@ -122,6 +123,7 @@ def main() -> None:
         "publish_every": int(args.publish_every),
         "profile_time": float(args.profile_time),
         "checkpoint_every": int(args.checkpoint_every),
+        "backup_every": int(args.backup_every),
         "checkpoint_path": checkpoint_path,
         "log_dir": str(args.log_dir),
         "torch_threads": int(args.torch_threads),

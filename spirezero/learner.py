@@ -162,6 +162,7 @@ def save_checkpoint(
     version: int,
     step: int | None = None,
 ) -> None:
+    import os
     import pathlib
 
     import torch
@@ -180,5 +181,8 @@ def save_checkpoint(
         payload["step"] = int(step)
 
     tmp = p.with_suffix(p.suffix + ".tmp")
-    torch.save(payload, tmp)
+    with tmp.open("wb") as f:
+        torch.save(payload, f)
+        f.flush()
+        os.fsync(f.fileno())
     tmp.replace(p)
