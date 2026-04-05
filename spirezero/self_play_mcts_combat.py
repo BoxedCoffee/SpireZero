@@ -87,7 +87,14 @@ def play_combat_episode(
             pi = np.zeros((ACTION_SPACE_SIZE,), dtype=np.float32)
             pi[legal] = 1.0 / float(legal.size)
         else:
-            mcts = NeuralMCTS(sim=env._sim, model=network, c_puct=mcts_config.c_puct, rng=rng)
+            mcts = NeuralMCTS(
+                sim=env._sim,
+                model=network,
+                c_puct=mcts_config.c_puct,
+                dirichlet_alpha=mcts_config.dirichlet_alpha,
+                dirichlet_epsilon=mcts_config.dirichlet_epsilon,
+                rng=rng,
+            )
             root = mcts.run(root_state_bytes=root_bytes, num_simulations=mcts_config.num_simulations)
             pi = _pi_from_visits(root, temperature=1.0) if root.children else np.zeros((ACTION_SPACE_SIZE,), dtype=np.float32)
             pi = pi * legal_mask.astype(np.float32)

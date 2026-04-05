@@ -49,6 +49,8 @@ def main() -> None:
     parser.add_argument("--lr", type=float, default=1e-4)
     parser.add_argument("--num-simulations", type=int, default=100)
     parser.add_argument("--c-puct", type=float, default=1.5)
+    parser.add_argument("--dirichlet-alpha", type=float, default=0.3)
+    parser.add_argument("--dirichlet-epsilon", type=float, default=0.25)
     parser.add_argument("--max-steps", type=int, default=50)
     parser.add_argument("--curriculum-dir", type=str, default="")
     parser.add_argument("--curriculum-tier", type=str, default="")
@@ -140,6 +142,8 @@ def main() -> None:
     mcts_config = MCTSConfig(
         num_simulations=int(args.num_simulations),
         c_puct=float(args.c_puct),
+        dirichlet_alpha=float(args.dirichlet_alpha),
+        dirichlet_epsilon=float(args.dirichlet_epsilon),
         max_steps=int(args.max_steps),
         sample_actions=True,
         seed=0,

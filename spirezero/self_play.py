@@ -22,6 +22,8 @@ class MCTSConfig:
     num_simulations: int = 100
     c_puct: float = 1.5
     temperature: float = 1.0
+    dirichlet_alpha: float = 0.3
+    dirichlet_epsilon: float = 0.25
     sample_actions: bool = True
     seed: int = 0
     max_steps: int | None = None
@@ -177,7 +179,14 @@ def play_episode(
                 root_bytes = None
 
         if in_combat and root_bytes is not None:
-            mcts = NeuralMCTS(sim=env._sim, model=network, c_puct=mcts_config.c_puct, rng=rng)
+            mcts = NeuralMCTS(
+                sim=env._sim,
+                model=network,
+                c_puct=mcts_config.c_puct,
+                dirichlet_alpha=mcts_config.dirichlet_alpha,
+                dirichlet_epsilon=mcts_config.dirichlet_epsilon,
+                rng=rng,
+            )
             root = mcts.run(root_state_bytes=root_bytes, num_simulations=mcts_config.num_simulations)
             pi = _pi_from_visits(root, temperature=1.0) if root.children else np.zeros((ACTION_SPACE_SIZE,), dtype=np.float32)
             pi = pi * legal_mask.astype(np.float32)
