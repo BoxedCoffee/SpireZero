@@ -118,6 +118,9 @@ def play_episode(
     shaped_rewards: list[float] = []
 
     obs = _obs_v1(env)
+    start_hp = float(obs.get("current_hp") or 0.0)
+    start_max_hp = float(obs.get("max_hp") or 0.0)
+    start_gold = float(obs.get("gold") or 0.0)
     prev_hp = int(obs.get("current_hp") or 0)
     prev_floor = int(obs.get("floor") or 0)
     prev_in_combat = isinstance(obs.get("combat_state"), dict)
@@ -337,6 +340,9 @@ def play_episode(
 
     terminal = 0.0
     obs = _obs_v1(env)
+    end_hp = float(obs.get("current_hp") or 0.0)
+    end_max_hp = float(obs.get("max_hp") or 0.0)
+    end_gold = float(obs.get("gold") or 0.0)
     if env.is_terminal(obs):
         st = str(obs.get("screen_type", "")).upper()
         terminal = -1.0 if st == "GAME_OVER" else 1.0
@@ -377,6 +383,15 @@ def play_episode(
         "steps": steps,
         "mcts_steps": mcts_steps,
         "victory": float(victory),
+        "terminal": float(terminal),
+        "hp_start": float(start_hp),
+        "hp_end": float(end_hp),
+        "max_hp_start": float(start_max_hp),
+        "max_hp_end": float(end_max_hp),
+        "gold_start": float(start_gold),
+        "gold_end": float(end_gold),
+        "hp_lost": float(max(0.0, start_hp - end_hp)),
+        "forced_terminal": float(1.0 if forced_terminal is not None else 0.0),
     }
 
     return episode, metrics

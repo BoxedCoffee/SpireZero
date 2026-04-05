@@ -57,6 +57,8 @@ def play_combat_episode(
 
     obs = _obs_v1(env)
     start_hp = float(obs.get("current_hp") or 0.0)
+    start_max_hp = float(obs.get("max_hp") or 0.0)
+    start_gold = float(obs.get("gold") or 0.0)
 
     episode: list[Transition] = []
 
@@ -157,6 +159,8 @@ def play_combat_episode(
 
     obs = _obs_v1(env)
     end_hp = float(obs.get("current_hp") or 0.0)
+    end_max_hp = float(obs.get("max_hp") or 0.0)
+    end_gold = float(obs.get("gold") or 0.0)
     game_over = str(obs.get("screen_type", "")).upper() == "GAME_OVER"
 
     terminal = 1.0 if (not game_over and end_hp > 0.0) else -1.0
@@ -172,7 +176,16 @@ def play_combat_episode(
         "steps": float(len(episode)),
         "mcts_steps": float(len(episode)),
         "victory": float(1.0 if terminal > 0 else 0.0),
+        "terminal": float(terminal),
+        "hp_start": float(start_hp),
+        "hp_end": float(end_hp),
+        "max_hp_start": float(start_max_hp),
+        "max_hp_end": float(end_max_hp),
+        "gold_start": float(start_gold),
+        "gold_end": float(end_gold),
         "combat_hp_lost": float(hp_lost),
+        "hp_lost": float(hp_lost),
+        "forced_terminal": 0.0,
     }
 
     return episode, metrics

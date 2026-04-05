@@ -232,8 +232,16 @@ def learner_worker(
     buffer = ReplayBuffer(max_size=max_size, seed=0)
     last_publish = -1
     transitions_processed = 0
+    episodes_seen = 0
+
+    recent_window = 100
+    recent_floors: list[float] = []
+    recent_wins: list[float] = []
 
     start_time = time.time()
+    last_rate_t = time.perf_counter()
+    last_rate_eps = 0
+    last_rate_transitions = 0
 
     writer = SummaryWriter(log_dir=log_dir)
 
@@ -261,9 +269,39 @@ def learner_worker(
                 drained += 1
 
                 if isinstance(metrics, dict):
+                    episodes_seen += 1
                     steps_i = float(metrics.get("steps", 0.0) or 0.0)
                     mcts_steps_i = float(metrics.get("mcts_steps", 0.0) or 0.0)
                     ratio = mcts_steps_i / max(1.0, steps_i)
+
+                    floor_i = float(metrics.get("floor", 0.0) or 0.0)
+                    victory_i = float(metrics.get("victory", 0.0) or 0.0)
+                    recent_floors.append(floor_i)
+                    recent_wins.append(victory_i)
+                    if len(recent_floors) > recent_window:
+                        recent_floors = recent_floors[-recent_window:]
+                    if len(recent_wins) > recent_window:
+                        recent_wins = recent_wins[-recent_window:]
+
+                    writer.add_scalar("Episode/Floor", floor_i, episodes_seen)
+                    writer.add_scalar("Episode/Steps", steps_i, episodes_seen)
+                    writer.add_scalar("Episode/MCTS_Ratio", float(ratio), episodes_seen)
+                    writer.add_scalar("Episode/Win", victory_i, episodes_seen)
+                    writer.add_scalar("Episode/HP_End", float(metrics.get("hp_end", 0.0) or 0.0), episodes_seen)
+                    writer.add_scalar("Episode/HP_Lost", float(metrics.get("hp_lost", 0.0) or 0.0), episodes_seen)
+                    writer.add_scalar("Episode/Gold_End", float(metrics.get("gold_end", 0.0) or 0.0), episodes_seen)
+                    writer.add_scalar("Episode/Terminal", float(metrics.get("terminal", 0.0) or 0.0), episodes_seen)
+                    writer.add_scalar(
+                        f"Episode/Floor_Mean_{recent_window}",
+                        float(sum(recent_floors)) / float(max(1, len(recent_floors))),
+                        episodes_seen,
+                    )
+                    writer.add_scalar(
+                        f"Episode/Win_Rate_{recent_window}",
+                        float(sum(recent_wins)) / float(max(1, len(recent_wins))),
+                        episodes_seen,
+                    )
+
                     writer.add_scalar("Gameplay/Max_Floor", float(metrics.get("floor", 0.0) or 0.0), step)
                     writer.add_scalar("Gameplay/Episode_Steps", steps_i, step)
                     writer.add_scalar("Gameplay/MCTS_Ratio", float(ratio), step)
@@ -291,6 +329,8 @@ def learner_worker(
             writer.add_scalar("Policy/Entropy", float(getattr(losses, "entropy", 0.0)), step)
             writer.add_scalar("System/QueueSize", float(qsize), step)
             writer.add_scalar("System/Buffer_Size", float(len(buffer)), step)
+            writer.add_scalar("System/Episodes_Seen", float(episodes_seen), step)
+            writer.add_scalar("System/Replay_Fill", float(len(buffer)) / float(max_size), step)
             writer.add_scalar("System/LR", float(optimizer.param_groups[0]["lr"]), step)
             if temperature_decay_versions > 0:
                 frac = min(1.0, float(int(version_counter.value)) / float(temperature_decay_versions))
@@ -298,6 +338,43 @@ def learner_worker(
                 frac = 0.0
             tau = float(temperature_start) + (float(temperature_end) - float(temperature_start)) * float(frac)
             writer.add_scalar("System/Temperature", float(tau), step)
+
+            now_t = time.perf_counter()
+            dt = float(now_t - last_rate_t)
+            if dt >= 5.0:
+                de = int(episodes_seen - last_rate_eps)
+                dtr = int(transitions_processed - last_rate_transitions)
+                writer.add_scalar("Throughput/Episodes_per_sec", float(de) / dt, step)
+                writer.add_scalar("Throughput/Transitions_per_sec", float(dtr) / dt, step)
+                writer.add_scalar("Throughput/Learner_Steps_per_sec", 1.0 / max(dt, 1e-6), step)
+                last_rate_t = now_t
+                last_rate_eps = int(episodes_seen)
+                last_rate_transitions = int(transitions_processed)
+
+            if step % 200 == 0:
+                try:
+                    import psutil
+
+                    p = psutil.Process()
+                    writer.add_scalar("System/RSS_GB", float(p.memory_info().rss) / float(1024**3), step)
+                    writer.add_scalar("System/CPU_Pct", float(psutil.cpu_percent()), step)
+                except Exception:
+                    pass
+
+                try:
+                    if torch.cuda.is_available():
+                        writer.add_scalar(
+                            "System/GPU_Mem_Allocated_GB",
+                            float(torch.cuda.memory_allocated(0)) / float(1024**3),
+                            step,
+                        )
+                        writer.add_scalar(
+                            "System/GPU_Mem_Reserved_GB",
+                            float(torch.cuda.memory_reserved(0)) / float(1024**3),
+                            step,
+                        )
+                except Exception:
+                    pass
 
             if checkpoint_every > 0 and step % checkpoint_every == 0:
                 save_checkpoint(
