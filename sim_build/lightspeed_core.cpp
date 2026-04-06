@@ -1430,6 +1430,9 @@ public:
         } else if (gc_.outcome == sts::GameOutcome::PLAYER_LOSS) {
             d["screen_type"] = "GAME_OVER";
             d["screen_state"] = py::dict();
+        } else if (gc_.floorNum > 60) {
+            d["screen_type"] = "GAME_OVER";
+            d["screen_state"] = py::dict();
         } else if (gc_.screenState == sts::ScreenState::SHOP_ROOM && !shop_open_) {
             d["screen_type"] = "SHOP_ROOM";
             d["screen_state"] = py::dict();
