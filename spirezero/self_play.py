@@ -12,9 +12,9 @@ from spirezero.mcts import ACTION_SPACE_SIZE, NeuralMCTS
 from spirezero.trajectory import Transition, copy_state_v1, copy_state_v2
 
 
-FLOOR_BONUS = 0.25
-ELITE_BONUS = 1.0
-HP_PENALTY = 0.02
+FLOOR_BONUS = 0.01
+ELITE_BONUS = 0.05
+HP_PENALTY = 0.001
 
 
 @dataclass(slots=True)
