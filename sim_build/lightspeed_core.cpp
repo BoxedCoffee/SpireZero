@@ -1413,6 +1413,9 @@ public:
                 d["screen_type"] = "HAND_SELECT";
                 d["screen_state"] = build_hand_select_state_dict(*bc_);
             }
+        } else if (gc_.outcome == sts::GameOutcome::PLAYER_VICTORY) {
+            d["screen_type"] = "VICTORY";
+            d["screen_state"] = py::dict();
         } else if (bc_ && bc_->outcome == sts::Outcome::PLAYER_LOSS) {
             d["screen_type"] = "GAME_OVER";
             d["screen_state"] = py::dict();
