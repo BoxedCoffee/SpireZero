@@ -296,6 +296,11 @@ def learner_worker(
                         float(sum(recent_floors)) / float(max(1, len(recent_floors))),
                         episodes_seen,
                     )
+                    floors_sorted = sorted(recent_floors)
+                    if floors_sorted:
+                        writer.add_scalar("Episode/Floor_Max_100", float(floors_sorted[-1]), episodes_seen)
+                        p90_idx = min(len(floors_sorted) - 1, int(0.9 * len(floors_sorted)))
+                        writer.add_scalar("Episode/Floor_P90_100", float(floors_sorted[p90_idx]), episodes_seen)
                     writer.add_scalar(
                         f"Episode/Win_Rate_{recent_window}",
                         float(sum(recent_wins)) / float(max(1, len(recent_wins))),
