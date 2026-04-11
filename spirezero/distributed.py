@@ -315,12 +315,17 @@ def learner_worker(
     last_rate_transitions = 0
     last_rate_step = int(step)
 
+    last_episode_report_t = time.perf_counter()
+    last_episode_report_eps = 0
+
     writer = SummaryWriter(log_dir=log_dir)
     max_idle_updates = int(os.environ.get("STS_MAX_IDLE_UPDATES", "0") or 0)
     idle_updates = 0
     replay_ratio_default = float(
         getattr(learner_config, "replay_ratio", 0.0) or learner_config.get("replay_ratio", 2.0)
     )
+    last_drain_transitions = 0
+    last_drain_updates = 0
 
     try:
         while not bool(stop_flag.value):
@@ -380,6 +385,21 @@ def learner_worker(
                     if len(recent_wins) > recent_window:
                         recent_wins = recent_wins[-recent_window:]
 
+                    if episodes_seen % recent_window == 0 and recent_floors and recent_wins:
+                        dt_eps = max(1e-6, float(time.perf_counter() - last_episode_report_t))
+                        de_eps = int(episodes_seen - last_episode_report_eps)
+                        eps_per_s = float(de_eps) / dt_eps
+                        floor_mean = float(sum(recent_floors)) / float(len(recent_floors))
+                        floor_max = float(max(recent_floors))
+                        boss_pct = 100.0 * float(sum(recent_wins)) / float(len(recent_wins))
+                        print(
+                            f"[Episodes] n={recent_window} floor_mean={floor_mean:.1f} "
+                            f"floor_max={floor_max:.0f} boss%={boss_pct:.1f}% eps/s={eps_per_s:.2f}",
+                            flush=True,
+                        )
+                        last_episode_report_t = time.perf_counter()
+                        last_episode_report_eps = int(episodes_seen)
+
                     writer.add_scalar("Episode/Floor", floor_i, episodes_seen)
                     writer.add_scalar("Episode/Steps", steps_i, episodes_seen)
                     writer.add_scalar("Episode/MCTS_Ratio", float(ratio), episodes_seen)
@@ -436,6 +456,8 @@ def learner_worker(
             else:
                 updates = 1
             updates = min(int(updates), 20)
+            last_drain_transitions = int(drained_transitions)
+            last_drain_updates = int(updates)
 
             if bool(stop_flag.value):
                 if checkpoint_path:
@@ -465,6 +487,8 @@ def learner_worker(
                 writer.add_scalar("Loss/Policy", float(losses.policy), step)
                 writer.add_scalar("Loss/Value", float(losses.value), step)
                 writer.add_scalar("Policy/Entropy", float(getattr(losses, "entropy", 0.0)), step)
+                writer.add_scalar("Policy/Target_Entropy", float(getattr(losses, "target_entropy", 0.0)), step)
+                writer.add_scalar("Policy/KL_Target_Pred", float(getattr(losses, "kl", 0.0)), step)
                 writer.add_scalar("System/QueueSize", float(qsize), step)
                 writer.add_scalar("System/Buffer_Size", float(len(buffer)), step)
                 writer.add_scalar("System/Episodes_Seen", float(episodes_seen), step)
@@ -564,8 +588,16 @@ def learner_worker(
                         f"{losses.policy:.4f}",
                         "value=",
                         f"{losses.value:.4f}",
+                        "H_tgt=",
+                        f"{getattr(losses, 'target_entropy', 0.0):.4f}",
+                        "KL=",
+                        f"{getattr(losses, 'kl', 0.0):.4f}",
                         "buffer=",
                         len(buffer),
+                        "drain_tr=",
+                        last_drain_transitions,
+                        "upd=",
+                        last_drain_updates,
                         "queue=",
                         qsize,
                     )
