@@ -53,7 +53,7 @@ def main() -> None:
     parser.add_argument("--c-puct", type=float, default=1.5)
     parser.add_argument("--dirichlet-alpha", type=float, default=0.3)
     parser.add_argument("--dirichlet-epsilon", type=float, default=0.25)
-    parser.add_argument("--max-steps", type=int, default=50)
+    parser.add_argument("--max-steps", type=int, default=1200)
     parser.add_argument("--curriculum-dir", type=str, default="")
     parser.add_argument("--curriculum-tier", type=str, default="")
     args = parser.parse_args()
