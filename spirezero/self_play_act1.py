@@ -28,6 +28,7 @@ import random
 import os
 from dataclasses import dataclass, field
 from typing import Any
+from collections.abc import Callable
 
 import numpy as np
 import torch
@@ -165,6 +166,7 @@ def play_act1_episode(
     char_class: str = "IRONCLAD",
     ascension: int = 0,
     max_steps: int = MAX_STEPS_DEFAULT,
+    heartbeat_fn: Callable[[JsonDict, int], None] | None = None,
 ) -> Act1Episode:
     """
     Run one full Act 1 episode using PPO policy (no MCTS).
@@ -203,8 +205,15 @@ def play_act1_episode(
 
     model.eval()
 
+    sanity_check = os.environ.get("STS_TENSOR_SANITY", "0").strip().lower() in {"1", "true", "yes"}
+
     for _step in range(max_steps):
         obs = _obs_v1(env)
+        if heartbeat_fn is not None:
+            try:
+                heartbeat_fn(obs, int(_step))
+            except Exception:
+                pass
 
         combat_state = obs.get("combat_state")
         if isinstance(combat_state, dict):
@@ -253,9 +262,20 @@ def play_act1_episode(
         _fill_v2(env, v2)
         tensors = _build_tensors(env, v2, device)
 
+        if sanity_check:
+            bad = False
+            for k, t in tensors.items():
+                if torch.is_tensor(t):
+                    if t.dtype.is_floating_point:
+                        if not torch.isfinite(t).all().item():
+                            bad = True
+                            break
+            if bad:
+                break
+
         stored_tensors = tensors
         if device.type == "cpu" and os.environ.get("STS_MP_SAFE_TENSORS", "1") != "0":
-            stored_tensors = {k: v.detach().cpu().numpy() for k, v in tensors.items()}
+            stored_tensors = {k: v.detach().cpu().numpy().copy() for k, v in tensors.items()}
 
         # Network forward
         with torch.no_grad():
@@ -328,6 +348,11 @@ def play_act1_episode(
                 episode.card_reward_bowls += 1
 
         next_obs = _obs_v1(env)
+        if heartbeat_fn is not None:
+            try:
+                heartbeat_fn(next_obs, int(_step) + 1)
+            except Exception:
+                pass
         next_hp = int(next_obs.get("current_hp") or 0)
         next_floor = int(next_obs.get("floor") or floor_before)
         next_in_combat = isinstance(next_obs.get("combat_state"), dict)

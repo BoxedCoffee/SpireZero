@@ -32,8 +32,10 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import collections
 import json
 import os
+import queue
 import sys
 import time
 from datetime import datetime, timezone
@@ -63,6 +65,14 @@ from spirezero.self_play_combat import CombatEpisode, Transition
 
 def log(msg: str) -> None:
     print(f"[{time.strftime('%H:%M:%S')}] {msg}", flush=True)
+
+
+def _fmt_exitcode(code: int | None) -> str:
+    if code is None:
+        return "None"
+    if code < 0:
+        return str(code)
+    return f"{code} (0x{code:08X})"
 
 
 def _append_jsonl(path: Path, row: dict[str, object]) -> None:
@@ -195,7 +205,11 @@ def _greedy_eval(
                     logits = torch.nan_to_num(logits, nan=0.0, posinf=10.0, neginf=-10.0)
                     mask_t = torch.from_numpy(legal_mask).to(device)
                     logits = logits.masked_fill(~mask_t, float("-inf"))
-                    action = int(torch.argmax(logits).item())
+                    probs = torch.softmax(logits, dim=-1)
+                    if torch.isfinite(probs).all() and float(probs.sum().item()) > 0.0:
+                        action = int(torch.multinomial(probs, 1).item())
+                    else:
+                        action = int(legal_indices[0])
 
                     try:
                         env.step_tensor_v1(action)
@@ -282,6 +296,7 @@ def _worker_fn(
     version_counter,      # mp.Value('i', 0)
     stop_flag,            # mp.Value('i', 0)
     episode_queue: mp.Queue,
+    heartbeat,            # mp.managers.DictProxy
     char_class: str,
     ascension: int,
     max_steps: int,
@@ -305,9 +320,56 @@ def _worker_fn(
     model = PolicyValueNet().to(device)
     model.eval()
 
+    quarantine = os.environ.get("STS_ENV_QUARANTINE", "0").strip().lower() in {"1", "true", "yes"}
+    recycle_every = int(os.environ.get("STS_ENV_RECYCLE_EVERY", "0") or 0)
+    episodes_since_reset = 0
+
+    def _dispose_env(old_env: LightspeedSimEnv) -> None:
+        sim = getattr(old_env, "_sim", None)
+        if sim is None:
+            return
+        for name in ("close", "shutdown", "terminate", "destroy"):
+            fn = getattr(sim, name, None)
+            if callable(fn):
+                try:
+                    fn()
+                except Exception:
+                    pass
+                break
+
     last_seen_version = -1
     seed_base = worker_id * 200_000 + int(seed_offset)
     local_seed = seed_base
+
+    hb_ring: collections.deque[dict[str, object]] = collections.deque(maxlen=5)
+
+    def _hb_push(obs: dict[str, object] | None, *, step_idx: int) -> None:
+        if obs is None:
+            return
+        screen_type = str(obs.get("screen_type", "NONE")).upper()
+        floor = int(obs.get("floor") or 0)
+        hand_n = 0
+        combat_state = obs.get("combat_state")
+        if isinstance(combat_state, dict):
+            hand = combat_state.get("hand")
+            if isinstance(hand, list):
+                hand_n = len(hand)
+        encounter = None
+        if isinstance(combat_state, dict):
+            encounter = combat_state.get("encounter_id") or combat_state.get("encounter")
+        hb_ring.append({
+            "t": time.strftime("%H:%M:%S"),
+            "seed": int(local_seed),
+            "step": int(step_idx),
+            "floor": int(floor),
+            "screen": str(screen_type),
+            "hand_n": int(hand_n),
+            "encounter": encounter if isinstance(encounter, (str, int)) else None,
+        })
+        try:
+            heartbeat[int(worker_id)] = list(hb_ring)
+        except Exception:
+            pass
 
     while not stop_flag.value:
         # Pull fresh weights when model has been updated
@@ -317,6 +379,11 @@ def _worker_fn(
             last_seen_version = current_version
 
         try:
+            if recycle_every > 0 and episodes_since_reset >= recycle_every:
+                new_env = LightspeedSimEnv()
+                _dispose_env(env)
+                env = new_env
+                episodes_since_reset = 0
             episode = play_act1_episode(
                 env=env,
                 model=model,
@@ -325,10 +392,17 @@ def _worker_fn(
                 char_class=char_class,
                 ascension=ascension,
                 max_steps=max_steps,
+                heartbeat_fn=lambda obs, step_idx: _hb_push(obs, step_idx=step_idx),
             )
+            episode.worker_id = int(worker_id)
             episode_queue.put(episode)
+            episodes_since_reset += 1
         except Exception as e:
-            # Don't crash the worker — log and continue
+            if quarantine:
+                new_env = LightspeedSimEnv()
+                _dispose_env(env)
+                env = new_env
+                episodes_since_reset = 0
             episode_queue.put(None)   # sentinel for failed episode
 
         local_seed += 1
@@ -451,7 +525,7 @@ def main() -> None:
     ap.add_argument("--lr", type=float, default=1e-4,
                     help="Lower LR than combat (longer horizon, finer signal)")
     ap.add_argument("--clip-eps", type=float, default=0.2)
-    ap.add_argument("--c-entropy", type=float, default=0.01)
+    ap.add_argument("--c-entropy", type=float, default=0.02)
     ap.add_argument("--c-value", type=float, default=0.5)
     ap.add_argument("--epochs", type=int, default=2)
     ap.add_argument("--minibatch", type=int, default=128)
@@ -563,16 +637,55 @@ def main() -> None:
         stop_flag = mp.Value("i", 0)
         episode_queue: mp.Queue = mp.Queue(maxsize=max(1, int(args.num_workers) * int(args.queue_mult)))
 
+        manager = mp.Manager()
+        heartbeat = manager.dict()  # wid -> list[dict]
+
         next_seed: dict[int, int] = {}
+
+        def _flush_worker_queue(worker_id: int) -> int:
+            kept: list[Act1Episode] = []
+            dropped = 0
+            while True:
+                try:
+                    item = episode_queue.get_nowait()
+                except queue.Empty:
+                    break
+                except Exception:
+                    break
+
+                wid = getattr(item, "worker_id", None)
+                if wid == worker_id:
+                    dropped += 1
+                else:
+                    if item is not None:
+                        kept.append(item)
+
+            for item in kept:
+                try:
+                    episode_queue.put_nowait(item)
+                except Exception:
+                    break
+            return dropped
+
+        def _drain_episode_queue() -> int:
+            drained = 0
+            while True:
+                try:
+                    episode_queue.get_nowait()
+                    drained += 1
+                except queue.Empty:
+                    break
+                except Exception:
+                    break
+            return drained
 
         def _start_worker(wid: int) -> mp.Process:
             p = mp.Process(
                 target=_worker_fn,
                 args=(
                     wid, shared_state, version_counter, stop_flag,
-                    episode_queue, args.char_class, args.ascension, args.max_steps,
+                    episode_queue, heartbeat, args.char_class, args.ascension, args.max_steps,
                     next_seed.get(wid, seed_offset + wid * 200_000),
-                    str(ckpt_dir),
                 ),
                 daemon=True,
             )
@@ -593,6 +706,7 @@ def main() -> None:
             while episode_count < args.max_episodes + start_episode:
                 # Drain queue until we have a full batch
                 while len(batch) < args.episodes_per_update:
+                    worker_crashed = False
                     for wid, w in list(workers.items()):
                         if not w.is_alive():
                             code = w.exitcode
@@ -600,8 +714,26 @@ def main() -> None:
                                 w.join(timeout=0)
                             except Exception:
                                 pass
-                            log(f"WARNING: worker {wid} died (exitcode={code}); restarting")
+                            worker_crashed = True
+                            try:
+                                hb = heartbeat.get(wid)
+                            except Exception:
+                                hb = None
+                            if isinstance(hb, list) and hb:
+                                log(f"Heartbeat worker {wid}: {hb}")
+                            if code == 3221225477:
+                                dropped = _flush_worker_queue(wid)
+                                if dropped:
+                                    log(f"WARNING: flushed {dropped} queued items for worker {wid} after 0xC0000005")
+                            log(f"WARNING: worker {wid} died (exitcode={_fmt_exitcode(code)}); restarting")
                             workers[wid] = _start_worker(wid)
+
+                    if worker_crashed:
+                        drained = _drain_episode_queue()
+                        if drained:
+                            log(f"WARNING: worker died mid-rollout; dropped tainted batch (drained {drained} queued items)")
+                        batch.clear()
+                        continue
                     try:
                         item = episode_queue.get(timeout=10)
                     except Exception:

@@ -4,6 +4,7 @@ import os
 import random
 from dataclasses import dataclass
 from typing import Any
+from collections.abc import Callable
 
 import numpy as np
 
@@ -77,9 +78,20 @@ def _sample_action(pi: np.ndarray, rng: random.Random) -> int:
     return int(probs.argmax())
 
 
-def _obs_v1(env: Any) -> dict[str, Any]:
+def _obs_v1(
+    env: Any,
+    heartbeat_fn: Callable[[dict[str, Any], int], None] | None = None,
+    *,
+    step_idx: int = 0,
+) -> dict[str, Any]:
     raw = env._sim.get_state_dict()
-    return env._to_obs_v1(raw)
+    obs = env._to_obs_v1(raw)
+    if heartbeat_fn is not None:
+        try:
+            heartbeat_fn(obs, int(step_idx))
+        except Exception:
+            pass
+    return obs
 
 
 def play_episode(
@@ -88,9 +100,12 @@ def play_episode(
     network: Any | None,
     *,
     trace: list[str] | None = None,
+    heartbeat_fn: Callable[[dict[str, Any], int], None] | None = None,
 ) -> tuple[list[Transition], dict[str, float]]:
     rng = random.Random(int(mcts_config.seed))
     env.reset_tensor_v1(seed=int(mcts_config.seed), character_class="ironclad", ascension=0)
+
+    temperature = float(getattr(mcts_config, "temperature", 1.0))
 
     async_stagnation_steps = int(np.clip(float(os.environ.get("STS_ASYNC_STAGNATION_STEPS", "50")), 0.0, 10_000.0))
     async_stagnation_terminal = float(os.environ.get("STS_ASYNC_STAGNATION_TERMINAL", "-0.2"))
@@ -117,7 +132,7 @@ def play_episode(
     episode: list[Transition] = []
     shaped_rewards: list[float] = []
 
-    obs = _obs_v1(env)
+    obs = _obs_v1(env, heartbeat_fn, step_idx=0)
     start_hp = float(obs.get("current_hp") or 0.0)
     start_max_hp = float(obs.get("max_hp") or 0.0)
     start_gold = float(obs.get("gold") or 0.0)
@@ -130,7 +145,7 @@ def play_episode(
 
     step_count = 0
     while True:
-        obs = _obs_v1(env)
+        obs = _obs_v1(env, heartbeat_fn, step_idx=int(step_count))
         if env.is_terminal(obs):
             break
         if step_count >= max_steps:
@@ -189,6 +204,11 @@ def play_episode(
                 dirichlet_alpha=mcts_config.dirichlet_alpha,
                 dirichlet_epsilon=mcts_config.dirichlet_epsilon,
                 rng=rng,
+                heartbeat_fn=(
+                    (lambda o, meta: heartbeat_fn(o, int(step_count)))
+                    if heartbeat_fn is not None
+                    else None
+                ),
             )
             root = mcts.run(root_state_bytes=root_bytes, num_simulations=mcts_config.num_simulations)
             pi = _pi_from_visits(root, temperature=1.0) if root.children else np.zeros((ACTION_SPACE_SIZE,), dtype=np.float32)
@@ -225,10 +245,14 @@ def play_episode(
                 map_ids_safe = np.where(map_mask, map_ids, 0).astype(np.int64)
 
                 with torch.no_grad():
+                    hand_feats = env._tensor_hand_feats
+                    if hand_feats.shape[-1] == 8:
+                        pad = np.zeros((hand_feats.shape[0], 1), dtype=hand_feats.dtype)
+                        hand_feats = np.concatenate([hand_feats, pad], axis=-1)
                     logits_t, _ = network(
                         global_feats=torch.from_numpy(env._tensor_global_feats).unsqueeze(0).to(model_device),
                         hand_ids=torch.from_numpy(env._tensor_hand_ids.astype(np.int64)).unsqueeze(0).to(model_device),
-                        hand_feats=torch.from_numpy(env._tensor_hand_feats).unsqueeze(0).to(model_device),
+                        hand_feats=torch.from_numpy(hand_feats).unsqueeze(0).to(model_device),
                         hand_mask=torch.from_numpy(env._tensor_hand_mask).unsqueeze(0).to(model_device),
                         monster_ids=torch.from_numpy(env._tensor_monster_ids.astype(np.int64)).unsqueeze(0).to(model_device),
                         monster_feats=torch.from_numpy(env._tensor_monster_feats).unsqueeze(0).to(model_device),
@@ -245,15 +269,17 @@ def play_episode(
                     )
 
                 logits = logits_t.detach().cpu().numpy().reshape(-1).astype(np.float32)
-                pi = logits.copy()
-                pi[~legal_mask] = -1e9
-                x = pi[legal].astype(np.float64)
-                x = x - float(x.max())
-                exp_x = np.exp(x)
-                denom = float(exp_x.sum())
-                probs = exp_x / denom if denom > 0.0 else np.full((legal.size,), 1.0 / float(legal.size))
-                pi = np.zeros((ACTION_SPACE_SIZE,), dtype=np.float32)
-                pi[legal] = probs.astype(np.float32)
+                if temperature <= 0.0:
+                    pi = np.zeros((ACTION_SPACE_SIZE,), dtype=np.float32)
+                    pi[int(legal[np.argmax(logits[legal])])] = 1.0
+                else:
+                    x = (logits[legal] / float(temperature)).astype(np.float64)
+                    x = x - float(x.max())
+                    exp_x = np.exp(x)
+                    denom = float(exp_x.sum())
+                    probs = exp_x / denom if denom > 0.0 else np.full((legal.size,), 1.0 / float(legal.size))
+                    pi = np.zeros((ACTION_SPACE_SIZE,), dtype=np.float32)
+                    pi[legal] = probs.astype(np.float32)
 
         if mcts_config.sample_actions:
             action = _sample_action(pi, rng)
@@ -339,7 +365,7 @@ def play_episode(
         step_count += 1
 
     terminal = 0.0
-    obs = _obs_v1(env)
+    obs = _obs_v1(env, heartbeat_fn, step_idx=int(step_count))
     end_hp = float(obs.get("current_hp") or 0.0)
     end_max_hp = float(obs.get("max_hp") or 0.0)
     end_gold = float(obs.get("gold") or 0.0)

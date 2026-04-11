@@ -28,10 +28,12 @@ def main() -> None:
     parser.add_argument("--actors", type=int, default=12)
     parser.add_argument("--queue-mult", type=int, default=2)
     parser.add_argument("--batch-size", type=int, default=256)
+    parser.add_argument("--replay-ratio", type=float, default=2.0)
     parser.add_argument("--buffer-size", type=int, default=50_000)
     parser.add_argument("--min-buffer-size", type=int, default=5000)
     parser.add_argument("--publish-every", type=int, default=10)
     parser.add_argument("--profile-time", type=float, default=0.0)
+    parser.add_argument("--profile-transitions", type=int, default=0)
     parser.add_argument("--checkpoint-every", type=int, default=500)
     parser.add_argument("--checkpoint-path", type=str, default="checkpoints/latest.pt")
     parser.add_argument("--backup-every", type=int, default=5000)
@@ -77,11 +79,21 @@ def main() -> None:
 
     mp.set_start_method("spawn", force=True)
 
+    def _fmt_exitcode(code: int | None) -> str:
+        if code is None:
+            return "None"
+        if code < 0:
+            return str(code)
+        return f"{code} (0x{code:08X})"
+
     num_actors = int(args.actors)
     episode_queue: mp.Queue = mp.Queue(maxsize=max(1, num_actors * int(args.queue_mult)))
     version_counter = mp.Value("i", 0)
     stop_flag = mp.Value("b", 0)
     lock = mp.Lock()
+
+    manager = mp.Manager()
+    heartbeat = manager.dict()  # actor_id -> list[dict]
 
     shared_state = make_shared_state(PolicyValueNet())
 
@@ -119,11 +131,13 @@ def main() -> None:
 
     learner_config = {
         "batch_size": int(args.batch_size),
+        "replay_ratio": float(args.replay_ratio),
         "lr": float(args.lr),
         "buffer_size": int(args.buffer_size),
         "min_buffer_size": int(args.min_buffer_size),
         "publish_every": int(args.publish_every),
         "profile_time": float(args.profile_time),
+        "profile_transitions": int(args.profile_transitions),
         "checkpoint_every": int(args.checkpoint_every),
         "backup_every": int(args.backup_every),
         "checkpoint_path": checkpoint_path,
@@ -150,6 +164,10 @@ def main() -> None:
         curriculum_dir=str(args.curriculum_dir),
         curriculum_tier=str(args.curriculum_tier),
     )
+    try:
+        setattr(mcts_config, "heartbeat", heartbeat)
+    except Exception:
+        pass
 
     actors: list[mp.Process] = []
     for actor_id in range(num_actors):
@@ -202,8 +220,16 @@ def main() -> None:
                     code = p.exitcode
                     actor_id = i
                     try:
+                        try:
+                            hb = heartbeat.get(actor_id)
+                        except Exception:
+                            hb = None
+                        if isinstance(hb, list) and hb:
+                            print(f"[System] Heartbeat actor {actor_id}: {hb}")
                         actors[i] = _respawn_actor(actor_id)
-                        print(f"[System] actor {actor_id} died (exitcode={code}); respawned pid={actors[i].pid}")
+                        print(
+                            f"[System] actor {actor_id} died (exitcode={_fmt_exitcode(code)}); respawned pid={actors[i].pid}"
+                        )
                     except Exception:
                         pass
             try:

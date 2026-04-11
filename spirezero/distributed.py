@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import dataclasses
+import collections
 import queue
+import os
 import time
 from typing import Any
 
@@ -71,6 +73,60 @@ def actor_worker(
     local_version = -1
     episode_index = 0
 
+    quarantine = os.environ.get("STS_ENV_QUARANTINE", "0").strip().lower() in {"1", "true", "yes"}
+    recycle_every = int(os.environ.get("STS_MCTS_RECYCLE_EVERY", os.environ.get("STS_ENV_RECYCLE_EVERY", "0") or 0) or 0)
+    episodes_since_reset = 0
+
+    print(f"[Actor {actor_id}] STS_ENV_QUARANTINE={int(quarantine)} STS_MCTS_RECYCLE_EVERY={recycle_every}", flush=True)
+
+    hb_ring: collections.deque[dict[str, object]] = collections.deque(maxlen=5)
+    heartbeat = None
+    try:
+        heartbeat = getattr(mcts_config, "heartbeat", None)
+    except Exception:
+        heartbeat = None
+
+    def _dispose_env(old_env: LightspeedSimEnv) -> None:
+        sim = getattr(old_env, "_sim", None)
+        if sim is None:
+            return
+        for name in ("close", "shutdown", "terminate", "destroy"):
+            fn = getattr(sim, name, None)
+            if callable(fn):
+                try:
+                    fn()
+                except Exception:
+                    pass
+                break
+
+    def _hb_push(obs: dict[str, Any], step_idx: int) -> None:
+        screen_type = str(obs.get("screen_type", "NONE")).upper()
+        floor = int(obs.get("floor") or 0)
+        hand_n = 0
+        combat_state = obs.get("combat_state")
+        if isinstance(combat_state, dict):
+            hand = combat_state.get("hand")
+            if isinstance(hand, list):
+                hand_n = len(hand)
+        encounter = None
+        if isinstance(combat_state, dict):
+            encounter = combat_state.get("encounter_id") or combat_state.get("encounter")
+        hb_ring.append({
+            "t": time.strftime("%H:%M:%S"),
+            "seed": int(getattr(mcts_config, "seed", 0)),
+            "ep": int(episode_index),
+            "step": int(step_idx),
+            "floor": int(floor),
+            "screen": str(screen_type),
+            "hand_n": int(hand_n),
+            "encounter": encounter if isinstance(encounter, (str, int)) else None,
+        })
+        if heartbeat is not None:
+            try:
+                heartbeat[int(actor_id)] = list(hb_ring)
+            except Exception:
+                pass
+
     while not bool(stop_flag.value):
         current_version = int(version_counter.value)
         if current_version != local_version:
@@ -98,6 +154,11 @@ def actor_worker(
             pass
 
         try:
+            if recycle_every > 0 and episodes_since_reset >= recycle_every:
+                new_env = LightspeedSimEnv()
+                _dispose_env(env)
+                env = new_env
+                episodes_since_reset = 0
             curriculum_dir = str(getattr(cfg, "curriculum_dir", "") or "")
             curriculum_tier = str(getattr(cfg, "curriculum_tier", "") or "")
             if curriculum_dir and curriculum_tier:
@@ -107,10 +168,17 @@ def actor_worker(
                     local_net,
                     curriculum_dir=curriculum_dir,
                     curriculum_tier=curriculum_tier,
+                    heartbeat_fn=_hb_push,
                 )
             else:
-                episode, metrics = play_episode(env, cfg, local_net)
+                episode, metrics = play_episode(env, cfg, local_net, heartbeat_fn=_hb_push)
+            episodes_since_reset += 1
         except Exception:
+            if quarantine:
+                new_env = LightspeedSimEnv()
+                _dispose_env(env)
+                env = new_env
+                episodes_since_reset = 0
             continue
 
         while not bool(stop_flag.value):
@@ -156,6 +224,9 @@ def learner_worker(
         getattr(learner_config, "publish_every", 0) or learner_config.get("publish_every", 10)
     )
     profile_time = float(getattr(learner_config, "profile_time", 0.0) or learner_config.get("profile_time", 0.0))
+    profile_transitions = int(
+        getattr(learner_config, "profile_transitions", 0) or learner_config.get("profile_transitions", 0)
+    )
     checkpoint_every = int(
         getattr(learner_config, "checkpoint_every", 0) or learner_config.get("checkpoint_every", 500)
     )
@@ -242,8 +313,14 @@ def learner_worker(
     last_rate_t = time.perf_counter()
     last_rate_eps = 0
     last_rate_transitions = 0
+    last_rate_step = int(step)
 
     writer = SummaryWriter(log_dir=log_dir)
+    max_idle_updates = int(os.environ.get("STS_MAX_IDLE_UPDATES", "0") or 0)
+    idle_updates = 0
+    replay_ratio_default = float(
+        getattr(learner_config, "replay_ratio", 0.0) or learner_config.get("replay_ratio", 2.0)
+    )
 
     try:
         while not bool(stop_flag.value):
@@ -251,7 +328,21 @@ def learner_worker(
                 stop_flag.value = 1
                 break
 
+            if profile_transitions > 0 and int(transitions_processed) >= int(profile_transitions):
+                stop_flag.value = 1
+                if checkpoint_path:
+                    save_checkpoint(
+                        checkpoint_path,
+                        network=model,
+                        optimizer=optimizer,
+                        scheduler=scheduler,
+                        version=int(version_counter.value),
+                        step=step,
+                    )
+                break
+
             drained = 0
+            drained_transitions = 0
             drain_deadline = time.monotonic() + 0.05
             while time.monotonic() < drain_deadline:
                 try:
@@ -263,10 +354,16 @@ def learner_worker(
                 episode = item
                 if isinstance(item, tuple) and len(item) == 2:
                     episode, metrics = item
-
+                
                 buffer.add_episode(episode)
-                transitions_processed += len(episode)
+                ep_len = len(episode)
+                transitions_processed += ep_len
+                drained_transitions += ep_len
                 drained += 1
+
+                if profile_transitions > 0 and int(transitions_processed) >= int(profile_transitions):
+                    stop_flag.value = 1
+                    break
 
                 if isinstance(metrics, dict):
                     episodes_seen += 1
@@ -312,95 +409,117 @@ def learner_worker(
                     writer.add_scalar("Gameplay/MCTS_Ratio", float(ratio), step)
                     writer.add_scalar("Gameplay/Win_Rate", float(metrics.get("victory", 0.0) or 0.0), step)
 
+            if drained > 0:
+                idle_updates = 0
+            else:
+                idle_updates += 1
+
             if len(buffer) < min_buffer_size:
                 if drained == 0:
                     time.sleep(0.1)
                 continue
 
-            batch = buffer.sample(batch_size)
-            losses = train_step(network=model, optimizer=optimizer, batch=batch, device=device)
-            if scheduler is not None:
-                scheduler.step()
-            step += 1
+            if drained == 0 and idle_updates > max_idle_updates:
+                time.sleep(0.1)
+                continue
+
+            replay_ratio = replay_ratio_default
+            try:
+                s = os.environ.get("STS_REPLAY_RATIO", "")
+                if isinstance(s, str) and s.strip():
+                    replay_ratio = float(s.strip())
+            except Exception:
+                replay_ratio = replay_ratio_default
+
+            if drained_transitions > 0:
+                updates = max(1, int(float(replay_ratio) * float(drained_transitions) / float(batch_size)))
+            else:
+                updates = 1
+            updates = min(int(updates), 20)
+
+            if bool(stop_flag.value):
+                if checkpoint_path:
+                    save_checkpoint(
+                        checkpoint_path,
+                        network=model,
+                        optimizer=optimizer,
+                        scheduler=scheduler,
+                        version=int(version_counter.value),
+                        step=step,
+                    )
+                break
 
             try:
                 qsize = int(episode_queue.qsize())
             except Exception:
                 qsize = -1
 
-            writer.add_scalar("Loss/Total", float(losses.total), step)
-            writer.add_scalar("Loss/Policy", float(losses.policy), step)
-            writer.add_scalar("Loss/Value", float(losses.value), step)
-            writer.add_scalar("Policy/Entropy", float(getattr(losses, "entropy", 0.0)), step)
-            writer.add_scalar("System/QueueSize", float(qsize), step)
-            writer.add_scalar("System/Buffer_Size", float(len(buffer)), step)
-            writer.add_scalar("System/Episodes_Seen", float(episodes_seen), step)
-            writer.add_scalar("System/Replay_Fill", float(len(buffer)) / float(max_size), step)
-            writer.add_scalar("System/LR", float(optimizer.param_groups[0]["lr"]), step)
-            if temperature_decay_versions > 0:
-                frac = min(1.0, float(int(version_counter.value)) / float(temperature_decay_versions))
-            else:
-                frac = 0.0
-            tau = float(temperature_start) + (float(temperature_end) - float(temperature_start)) * float(frac)
-            writer.add_scalar("System/Temperature", float(tau), step)
+            for _ in range(int(updates)):
+                batch = buffer.sample(batch_size)
+                losses = train_step(network=model, optimizer=optimizer, batch=batch, device=device)
+                if scheduler is not None:
+                    scheduler.step()
+                step += 1
 
-            now_t = time.perf_counter()
-            dt = float(now_t - last_rate_t)
-            if dt >= 5.0:
-                de = int(episodes_seen - last_rate_eps)
-                dtr = int(transitions_processed - last_rate_transitions)
-                writer.add_scalar("Throughput/Episodes_per_sec", float(de) / dt, step)
-                writer.add_scalar("Throughput/Transitions_per_sec", float(dtr) / dt, step)
-                writer.add_scalar("Throughput/Learner_Steps_per_sec", 1.0 / max(dt, 1e-6), step)
-                last_rate_t = now_t
-                last_rate_eps = int(episodes_seen)
-                last_rate_transitions = int(transitions_processed)
+                writer.add_scalar("Loss/Total", float(losses.total), step)
+                writer.add_scalar("Loss/Policy", float(losses.policy), step)
+                writer.add_scalar("Loss/Value", float(losses.value), step)
+                writer.add_scalar("Policy/Entropy", float(getattr(losses, "entropy", 0.0)), step)
+                writer.add_scalar("System/QueueSize", float(qsize), step)
+                writer.add_scalar("System/Buffer_Size", float(len(buffer)), step)
+                writer.add_scalar("System/Episodes_Seen", float(episodes_seen), step)
+                writer.add_scalar("System/Replay_Fill", float(len(buffer)) / float(max_size), step)
+                writer.add_scalar("System/LR", float(optimizer.param_groups[0]["lr"]), step)
+                writer.add_scalar("System/Updates_Per_Drain", float(updates), step)
+                if temperature_decay_versions > 0:
+                    frac = min(1.0, float(int(version_counter.value)) / float(temperature_decay_versions))
+                else:
+                    frac = 0.0
+                tau = float(temperature_start) + (float(temperature_end) - float(temperature_start)) * float(frac)
+                writer.add_scalar("System/Temperature", float(tau), step)
 
-            if step % 200 == 0:
-                try:
-                    import psutil
+                now_t = time.perf_counter()
+                dt = float(now_t - last_rate_t)
+                if dt >= 5.0:
+                    de = int(episodes_seen - last_rate_eps)
+                    dtr = int(transitions_processed - last_rate_transitions)
+                    ds = int(step - last_rate_step)
+                    writer.add_scalar("Throughput/Episodes_per_sec", float(de) / dt, step)
+                    writer.add_scalar("Throughput/Transitions_per_sec", float(dtr) / dt, step)
+                    writer.add_scalar("Throughput/Learner_Steps_per_sec", float(ds) / dt, step)
+                    last_rate_t = now_t
+                    last_rate_eps = int(episodes_seen)
+                    last_rate_transitions = int(transitions_processed)
+                    last_rate_step = int(step)
 
-                    p = psutil.Process()
-                    writer.add_scalar("System/RSS_GB", float(p.memory_info().rss) / float(1024**3), step)
-                    writer.add_scalar("System/CPU_Pct", float(psutil.cpu_percent()), step)
-                except Exception:
-                    pass
+                if step % 200 == 0:
+                    try:
+                        import psutil
 
-                try:
-                    if torch.cuda.is_available():
-                        writer.add_scalar(
-                            "System/GPU_Mem_Allocated_GB",
-                            float(torch.cuda.memory_allocated(0)) / float(1024**3),
-                            step,
-                        )
-                        writer.add_scalar(
-                            "System/GPU_Mem_Reserved_GB",
-                            float(torch.cuda.memory_reserved(0)) / float(1024**3),
-                            step,
-                        )
-                except Exception:
-                    pass
+                        p = psutil.Process()
+                        writer.add_scalar("System/RSS_GB", float(p.memory_info().rss) / float(1024**3), step)
+                        writer.add_scalar("System/CPU_Pct", float(psutil.cpu_percent()), step)
+                    except Exception:
+                        pass
 
-            if checkpoint_every > 0 and step % checkpoint_every == 0:
-                save_checkpoint(
-                    checkpoint_path,
-                    network=model,
-                    optimizer=optimizer,
-                    scheduler=scheduler,
-                    version=int(version_counter.value),
-                    step=step,
-                )
+                    try:
+                        if torch.cuda.is_available():
+                            writer.add_scalar(
+                                "System/GPU_Mem_Allocated_GB",
+                                float(torch.cuda.memory_allocated(0)) / float(1024**3),
+                                step,
+                            )
+                            writer.add_scalar(
+                                "System/GPU_Mem_Reserved_GB",
+                                float(torch.cuda.memory_reserved(0)) / float(1024**3),
+                                step,
+                            )
+                    except Exception:
+                        pass
 
-                if backup_every > 0 and step % int(backup_every) == 0:
-                    import pathlib
-
-                    base = pathlib.Path(checkpoint_path)
-                    backup_dir = base.parent
-                    stem = base.stem
-                    suffix = base.suffix or ".pt"
-                    backup_path = str(backup_dir / f"{stem}_backup_{step}{suffix}")
+                if checkpoint_every > 0 and step % checkpoint_every == 0:
                     save_checkpoint(
-                        backup_path,
+                        checkpoint_path,
                         network=model,
                         optimizer=optimizer,
                         scheduler=scheduler,
@@ -408,31 +527,48 @@ def learner_worker(
                         step=step,
                     )
 
-            if publish_every > 0 and step % publish_every == 0 and step != last_publish:
-                if lock is None:
-                    copy_weights_to_shared(model, shared_state)
-                    version_counter.value = int(version_counter.value) + 1
-                else:
-                    with lock:
+                    if backup_every > 0 and step % int(backup_every) == 0:
+                        import pathlib
+
+                        base = pathlib.Path(checkpoint_path)
+                        backup_dir = base.parent
+                        stem = base.stem
+                        suffix = base.suffix or ".pt"
+                        backup_path = str(backup_dir / f"{stem}_backup_{step}{suffix}")
+                        save_checkpoint(
+                            backup_path,
+                            network=model,
+                            optimizer=optimizer,
+                            scheduler=scheduler,
+                            version=int(version_counter.value),
+                            step=step,
+                        )
+
+                if publish_every > 0 and step % publish_every == 0 and step != last_publish:
+                    if lock is None:
                         copy_weights_to_shared(model, shared_state)
                         version_counter.value = int(version_counter.value) + 1
-                last_publish = step
+                    else:
+                        with lock:
+                            copy_weights_to_shared(model, shared_state)
+                            version_counter.value = int(version_counter.value) + 1
+                    last_publish = step
 
-                print(
-                    "[Learner]",
-                    "step=",
-                    step,
-                    "loss=",
-                    f"{losses.total:.4f}",
-                    "policy=",
-                    f"{losses.policy:.4f}",
-                    "value=",
-                    f"{losses.value:.4f}",
-                    "buffer=",
-                    len(buffer),
-                    "queue=",
-                    qsize,
-                )
+                    print(
+                        "[Learner]",
+                        "step=",
+                        step,
+                        "loss=",
+                        f"{losses.total:.4f}",
+                        "policy=",
+                        f"{losses.policy:.4f}",
+                        "value=",
+                        f"{losses.value:.4f}",
+                        "buffer=",
+                        len(buffer),
+                        "queue=",
+                        qsize,
+                    )
     except KeyboardInterrupt:
         if checkpoint_path:
             print(f"\n[Learner] Caught KeyboardInterrupt; saving checkpoint at step {step}...")

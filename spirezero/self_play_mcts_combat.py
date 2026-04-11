@@ -3,6 +3,7 @@ from __future__ import annotations
 import random
 from pathlib import Path
 from typing import Any
+from collections.abc import Callable
 
 import numpy as np
 
@@ -19,6 +20,7 @@ def play_combat_episode(
     *,
     curriculum_dir: str,
     curriculum_tier: str,
+    heartbeat_fn: Callable[[dict[str, Any], int], None] | None = None,
 ) -> tuple[list[Transition], dict[str, float]]:
     rng = random.Random(int(mcts_config.seed))
 
@@ -55,7 +57,7 @@ def play_combat_episode(
     map_feats = np.zeros((15, 3), dtype=np.float32)
     map_mask = np.zeros((15,), dtype=np.bool_)
 
-    obs = _obs_v1(env)
+    obs = _obs_v1(env, heartbeat_fn, step_idx=0)
     start_hp = float(obs.get("current_hp") or 0.0)
     start_max_hp = float(obs.get("max_hp") or 0.0)
     start_gold = float(obs.get("gold") or 0.0)
@@ -68,7 +70,7 @@ def play_combat_episode(
 
     step_count = 0
     while step_count < max_steps:
-        obs = _obs_v1(env)
+        obs = _obs_v1(env, heartbeat_fn, step_idx=int(step_count))
         if env.is_terminal(obs):
             break
         if not isinstance(obs.get("combat_state"), dict):
@@ -96,6 +98,11 @@ def play_combat_episode(
                 dirichlet_alpha=mcts_config.dirichlet_alpha,
                 dirichlet_epsilon=mcts_config.dirichlet_epsilon,
                 rng=rng,
+                heartbeat_fn=(
+                    (lambda o, meta: heartbeat_fn(o, int(step_count)))
+                    if heartbeat_fn is not None
+                    else None
+                ),
             )
             root = mcts.run(root_state_bytes=root_bytes, num_simulations=mcts_config.num_simulations)
             pi = _pi_from_visits(root, temperature=1.0) if root.children else np.zeros((ACTION_SPACE_SIZE,), dtype=np.float32)
@@ -157,7 +164,7 @@ def play_combat_episode(
         env.step_tensor_v1(int(action))
         step_count += 1
 
-    obs = _obs_v1(env)
+    obs = _obs_v1(env, heartbeat_fn, step_idx=int(step_count))
     end_hp = float(obs.get("current_hp") or 0.0)
     end_max_hp = float(obs.get("max_hp") or 0.0)
     end_gold = float(obs.get("gold") or 0.0)

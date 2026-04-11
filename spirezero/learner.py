@@ -137,9 +137,13 @@ def train_step(*, network: Any, optimizer: Any, batch: Any, device: Any | None =
     policy_per_sample = ce_per_sample - (entropy_coef * entropy_per_sample)
 
     w = is_mcts.to(policy_per_sample.dtype)
-    denom = w.sum().clamp(min=1.0)
-    policy_loss = (policy_per_sample * w).sum() / denom
-    entropy = (entropy_per_sample * w).sum() / denom
+    denom = w.sum()
+    if float(denom.detach().cpu().item()) <= 0.0:
+        policy_loss = policy_per_sample.sum() * 0.0
+        entropy = entropy_per_sample.sum() * 0.0
+    else:
+        policy_loss = (policy_per_sample * w).sum() / denom
+        entropy = (entropy_per_sample * w).sum() / denom
 
     loss = policy_loss + (0.5 * value_loss)
     loss.backward()

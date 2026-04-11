@@ -167,6 +167,7 @@ class NeuralMCTS:
         dirichlet_alpha: float = 0.3,
         dirichlet_epsilon: float = 0.25,
         rng: random.Random | None = None,
+        heartbeat_fn: Any | None = None,
     ) -> None:
         self._sim = sim
         self._model = model
@@ -174,6 +175,7 @@ class NeuralMCTS:
         self._dirichlet_alpha = float(dirichlet_alpha)
         self._dirichlet_epsilon = float(dirichlet_epsilon)
         self._rng = rng or random.Random(0)
+        self._heartbeat_fn = heartbeat_fn
         self._buffers = TensorV1Buffers.allocate()
         self._buffers_v2 = TensorV2Buffers.allocate()
 
@@ -199,18 +201,23 @@ class NeuralMCTS:
         if node.is_terminal:
             value = 0.0
         else:
-            value = self._expand_and_evaluate(node, add_dirichlet_noise=(node is root))
+            value = self._expand_and_evaluate(node, add_dirichlet_noise=(node is root), depth=len(path) - 1)
 
         for n in path:
             n.visit_count += 1
             n.value_sum += value
 
-    def _expand_and_evaluate(self, node: Node, *, add_dirichlet_noise: bool = False) -> float:
+    def _expand_and_evaluate(self, node: Node, *, add_dirichlet_noise: bool = False, depth: int = 0) -> float:
         if node.is_terminal:
             return 0.0
 
         self._sim.load_state_from_bytes(node.state_bytes)
         obs = self._sim.get_state_dict()
+        if self._heartbeat_fn is not None:
+            try:
+                self._heartbeat_fn(obs, {"phase": "mcts_expand", "depth": int(depth)})
+            except Exception:
+                pass
 
         try:
             legal_mask = get_legal_action_mask(obs)
