@@ -308,6 +308,7 @@ def learner_worker(
     recent_window = 100
     recent_floors: list[float] = []
     recent_wins: list[float] = []
+    recent_act1: list[float] = []
 
     start_time = time.time()
     last_rate_t = time.perf_counter()
@@ -378,23 +379,27 @@ def learner_worker(
 
                     floor_i = float(metrics.get("floor", 0.0) or 0.0)
                     victory_i = float(metrics.get("victory", 0.0) or 0.0)
+                    act1_i = float(metrics.get("act1_clear", 0.0) or 0.0)
                     recent_floors.append(floor_i)
                     recent_wins.append(victory_i)
+                    recent_act1.append(act1_i)
                     if len(recent_floors) > recent_window:
                         recent_floors = recent_floors[-recent_window:]
                     if len(recent_wins) > recent_window:
                         recent_wins = recent_wins[-recent_window:]
+                    if len(recent_act1) > recent_window:
+                        recent_act1 = recent_act1[-recent_window:]
 
-                    if episodes_seen % recent_window == 0 and recent_floors and recent_wins:
+                    if episodes_seen % recent_window == 0 and recent_floors and recent_act1:
                         dt_eps = max(1e-6, float(time.perf_counter() - last_episode_report_t))
                         de_eps = int(episodes_seen - last_episode_report_eps)
                         eps_per_s = float(de_eps) / dt_eps
                         floor_mean = float(sum(recent_floors)) / float(len(recent_floors))
                         floor_max = float(max(recent_floors))
-                        boss_pct = 100.0 * float(sum(recent_wins)) / float(len(recent_wins))
+                        boss_pct = 100.0 * float(sum(recent_act1)) / float(len(recent_act1))
                         print(
                             f"[Episodes] n={recent_window} floor_mean={floor_mean:.1f} "
-                            f"floor_max={floor_max:.0f} boss%={boss_pct:.1f}% eps/s={eps_per_s:.2f}",
+                            f"floor_max={floor_max:.0f} boss%={boss_pct:.1f}% eps/s={eps_per_s:.3f}",
                             flush=True,
                         )
                         last_episode_report_t = time.perf_counter()

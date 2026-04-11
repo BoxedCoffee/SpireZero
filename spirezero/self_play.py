@@ -404,11 +404,13 @@ def play_episode(
     steps = float(len(episode))
     mcts_steps = float(sum(1 for t in episode if t.search_type == "mcts"))
     victory = 1.0 if st in {"VICTORY", "COMPLETE"} else 0.0
+    act1_clear = 1.0 if floor >= 17.0 else 0.0
     metrics = {
         "floor": floor,
         "steps": steps,
         "mcts_steps": mcts_steps,
         "victory": float(victory),
+        "act1_clear": float(act1_clear),
         "terminal": float(terminal),
         "hp_start": float(start_hp),
         "hp_end": float(end_hp),
