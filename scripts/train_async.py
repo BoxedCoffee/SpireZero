@@ -249,6 +249,7 @@ def main() -> None:
             lock=lock,
         )
     except KeyboardInterrupt:
+        stop_flag.value = 1
         print("Stopping...")
     finally:
         stop_flag.value = 1

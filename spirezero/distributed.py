@@ -54,6 +54,38 @@ def actor_worker(
 ) -> None:
     import torch
 
+    try:
+        _actor_worker_impl(
+            actor_id=actor_id,
+            mcts_config=mcts_config,
+            episode_queue=episode_queue,
+            shared_state=shared_state,
+            version_counter=version_counter,
+            stop_flag=stop_flag,
+            lock=lock,
+            temperature_start=temperature_start,
+            temperature_end=temperature_end,
+            temperature_decay_versions=temperature_decay_versions,
+        )
+    except KeyboardInterrupt:
+        return
+
+
+def _actor_worker_impl(
+    *,
+    actor_id: int,
+    mcts_config: Any,
+    episode_queue: Any,
+    shared_state: dict[str, Any],
+    version_counter: Any,
+    stop_flag: Any,
+    lock: Any | None,
+    temperature_start: float,
+    temperature_end: float,
+    temperature_decay_versions: int,
+) -> None:
+    import torch
+
     torch.set_num_threads(1)
     try:
         torch.set_num_interop_threads(1)
