@@ -65,6 +65,17 @@ def actor_worker(
     from spirezero.self_play import play_episode
     from spirezero.self_play_mcts_combat import play_combat_episode
 
+    suppress_engine_debug = os.environ.get("STS_SUPPRESS_ENGINE_DEBUG", "1").strip().lower() not in {"0", "false", "no"}
+    if suppress_engine_debug:
+        for k in (
+            "STS_BRIDGE_DEBUG",
+            "STS_PARITY_DEBUG_SHUFFLE",
+            "STS_PARITY_DEBUG_CARD_RANDOM",
+            "STS_PARITY_DEBUG_DRAW_ORDER",
+            "STS_TRACE_SLIMED",
+        ):
+            os.environ.pop(k, None)
+
     env = LightspeedSimEnv()
     local_net = PolicyValueNet()
     local_net.to(torch.device("cpu"))
@@ -397,10 +408,11 @@ def learner_worker(
                         eps_per_s = float(de_eps) / dt_eps
                         floor_mean = float(sum(recent_floors)) / float(len(recent_floors))
                         floor_max = float(max(recent_floors))
-                        boss_pct = 100.0 * float(sum(recent_act1)) / float(len(recent_act1))
+                        act1_pct = 100.0 * float(sum(recent_act1)) / float(len(recent_act1))
+                        win_pct = 100.0 * float(sum(recent_wins)) / float(len(recent_wins)) if recent_wins else 0.0
                         print(
                             f"[Episodes] n={recent_window} floor_mean={floor_mean:.1f} "
-                            f"floor_max={floor_max:.0f} boss%={boss_pct:.1f}% eps/s={eps_per_s:.3f}",
+                            f"floor_max={floor_max:.0f} act1%={act1_pct:.1f}% win%={win_pct:.1f}% eps/s={eps_per_s:.3f}",
                             flush=True,
                         )
                         last_episode_report_t = time.perf_counter()
