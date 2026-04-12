@@ -220,6 +220,7 @@ def learner_worker(
     max_size = int(getattr(learner_config, "buffer_size", 0) or learner_config.get("buffer_size", 200_000))
     min_buffer_size = int(getattr(learner_config, "min_buffer_size", 0) or learner_config.get("min_buffer_size", batch_size))
     min_buffer_size = max(int(batch_size), int(min_buffer_size))
+    min_buffer_size = min(int(min_buffer_size), int(max_size))
     publish_every = int(
         getattr(learner_config, "publish_every", 0) or learner_config.get("publish_every", 10)
     )
