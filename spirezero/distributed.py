@@ -371,14 +371,7 @@ def learner_worker(
     )
     last_drain_transitions = 0
     last_drain_updates = 0
-    drain_seconds = 1.0
-    try:
-        s = os.environ.get("STS_DRAIN_SECONDS", "")
-        if isinstance(s, str) and s.strip():
-            drain_seconds = float(s.strip())
-    except Exception:
-        drain_seconds = 1.0
-    drain_seconds = float(max(0.05, min(5.0, drain_seconds)))
+    drain_seconds_default = 1.0
 
     try:
         while not bool(stop_flag.value):
@@ -401,6 +394,15 @@ def learner_worker(
 
             drained = 0
             drained_transitions = 0
+            drain_seconds = drain_seconds_default
+            try:
+                s = os.environ.get("STS_DRAIN_SECONDS", "")
+                if isinstance(s, str) and s.strip():
+                    drain_seconds = float(s.strip())
+            except Exception:
+                drain_seconds = drain_seconds_default
+            drain_seconds = float(max(0.05, min(5.0, drain_seconds)))
+
             drain_deadline = time.monotonic() + drain_seconds
             while time.monotonic() < drain_deadline:
                 try:
