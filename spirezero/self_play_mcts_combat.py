@@ -105,7 +105,11 @@ def play_combat_episode(
                 ),
             )
             root = mcts.run(root_state_bytes=root_bytes, num_simulations=mcts_config.num_simulations)
-            pi = _pi_from_visits(root, temperature=1.0) if root.children else np.zeros((ACTION_SPACE_SIZE,), dtype=np.float32)
+            pi = (
+                _pi_from_visits(root, temperature=float(getattr(mcts_config, "temperature", 1.0)))
+                if root.children
+                else np.zeros((ACTION_SPACE_SIZE,), dtype=np.float32)
+            )
             pi = pi * legal_mask.astype(np.float32)
             if float(pi.sum()) <= 0.0:
                 pi = np.zeros((ACTION_SPACE_SIZE,), dtype=np.float32)

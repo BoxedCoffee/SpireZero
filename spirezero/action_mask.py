@@ -288,11 +288,7 @@ def get_legal_action_mask(obs_v1: dict[str, Any]) -> np.ndarray:
     relic_ids = _collect_ids(obs_v1.get("relics"), key="id")
     power_ids = _collect_ids(_get_in(obs_v1, ("combat_state", "player", "powers")), key="id")
 
-    in_combat = (
-        isinstance(obs_v1.get("combat_state"), dict)
-        and (not bool(obs_v1.get("is_screen_up", False)))
-        and screen_type == "NONE"
-    )
+    in_combat = isinstance(obs_v1.get("combat_state"), dict) and screen_type == "NONE"
 
     if in_combat:
         if (

@@ -71,6 +71,38 @@ def actor_worker(
         return
 
 
+def split_actor_worker(
+    actor_id: int,
+    mcts_config: Any,
+    episode_queue: Any,
+    shared_state: dict[str, Any],
+    version_counter: Any,
+    stop_flag: Any,
+    *,
+    strategy_checkpoint_path: str,
+    lock: Any | None = None,
+    temperature_start: float = 1.0,
+    temperature_end: float = 0.2,
+    temperature_decay_versions: int = 10_000,
+) -> None:
+    try:
+        _split_actor_worker_impl(
+            actor_id=actor_id,
+            mcts_config=mcts_config,
+            episode_queue=episode_queue,
+            shared_state=shared_state,
+            version_counter=version_counter,
+            stop_flag=stop_flag,
+            strategy_checkpoint_path=strategy_checkpoint_path,
+            lock=lock,
+            temperature_start=temperature_start,
+            temperature_end=temperature_end,
+            temperature_decay_versions=temperature_decay_versions,
+        )
+    except KeyboardInterrupt:
+        return
+
+
 def _actor_worker_impl(
     *,
     actor_id: int,
@@ -105,6 +137,7 @@ def _actor_worker_impl(
             "STS_PARITY_DEBUG_CARD_RANDOM",
             "STS_PARITY_DEBUG_DRAW_ORDER",
             "STS_TRACE_SLIMED",
+            "STS_TRACE_AI",
         ):
             os.environ.pop(k, None)
 
@@ -116,7 +149,8 @@ def _actor_worker_impl(
     local_version = -1
     episode_index = 0
 
-    quarantine = os.environ.get("STS_ENV_QUARANTINE", "0").strip().lower() in {"1", "true", "yes"}
+    os.environ.setdefault("STS_ENV_QUARANTINE", "1")
+    quarantine = os.environ.get("STS_ENV_QUARANTINE", "1").strip().lower() in {"1", "true", "yes"}
     recycle_every = int(os.environ.get("STS_MCTS_RECYCLE_EVERY", os.environ.get("STS_ENV_RECYCLE_EVERY", "0") or 0) or 0)
     episodes_since_reset = 0
 
@@ -234,6 +268,190 @@ def _actor_worker_impl(
         episode_index += 1
 
 
+def _split_actor_worker_impl(
+    *,
+    actor_id: int,
+    mcts_config: Any,
+    episode_queue: Any,
+    shared_state: dict[str, Any],
+    version_counter: Any,
+    stop_flag: Any,
+    strategy_checkpoint_path: str,
+    lock: Any | None,
+    temperature_start: float,
+    temperature_end: float,
+    temperature_decay_versions: int,
+) -> None:
+    import torch
+
+    torch.set_num_threads(1)
+    try:
+        torch.set_num_interop_threads(1)
+    except Exception:
+        pass
+
+    from spirezero.lightspeed_env import LightspeedSimEnv
+    from spirezero.network import PolicyValueNet, load_policy_value_net_state_dict
+    from spirezero.self_play import play_episode_split
+
+    suppress_engine_debug = os.environ.get("STS_SUPPRESS_ENGINE_DEBUG", "1").strip().lower() not in {"0", "false", "no"}
+    if suppress_engine_debug:
+        for k in (
+            "STS_BRIDGE_DEBUG",
+            "STS_PARITY_DEBUG_SHUFFLE",
+            "STS_PARITY_DEBUG_CARD_RANDOM",
+            "STS_PARITY_DEBUG_DRAW_ORDER",
+            "STS_TRACE_SLIMED",
+            "STS_TRACE_AI",
+        ):
+            os.environ.pop(k, None)
+
+    env = LightspeedSimEnv()
+
+    combat_net = PolicyValueNet()
+    combat_net.to(torch.device("cpu"))
+    combat_net.eval()
+
+    strategy_net = PolicyValueNet()
+    strategy_net.to(torch.device("cpu"))
+    strategy_net.eval()
+
+    try:
+        ckpt = torch.load(strategy_checkpoint_path, map_location="cpu", weights_only=False)
+        model_sd = None
+        if isinstance(ckpt, dict):
+            model_sd = ckpt.get("model")
+            if not isinstance(model_sd, dict):
+                model_sd = ckpt.get("model_state")
+        if isinstance(model_sd, dict):
+            load_policy_value_net_state_dict(strategy_net, model_sd, strict=False)
+    except Exception:
+        pass
+
+    local_version = -1
+    episode_index = 0
+
+    os.environ.setdefault("STS_ENV_QUARANTINE", "1")
+    quarantine = os.environ.get("STS_ENV_QUARANTINE", "1").strip().lower() in {"1", "true", "yes"}
+    recycle_every = int(os.environ.get("STS_MCTS_RECYCLE_EVERY", os.environ.get("STS_ENV_RECYCLE_EVERY", "0") or 0) or 0)
+    episodes_since_reset = 0
+
+    print(
+        f"[SplitActor {actor_id}] strategy={strategy_checkpoint_path} STS_ENV_QUARANTINE={int(quarantine)} STS_MCTS_RECYCLE_EVERY={recycle_every}",
+        flush=True,
+    )
+
+    hb_ring: collections.deque[dict[str, object]] = collections.deque(maxlen=5)
+    heartbeat = None
+    try:
+        heartbeat = getattr(mcts_config, "heartbeat", None)
+    except Exception:
+        heartbeat = None
+
+    def _dispose_env(old_env: LightspeedSimEnv) -> None:
+        sim = getattr(old_env, "_sim", None)
+        if sim is None:
+            return
+        for name in ("close", "shutdown", "terminate", "destroy"):
+            fn = getattr(sim, name, None)
+            if callable(fn):
+                try:
+                    fn()
+                except Exception:
+                    pass
+                break
+
+    def _hb_push(obs: dict[str, Any], step_idx: int) -> None:
+        screen_type = str(obs.get("screen_type", "NONE")).upper()
+        floor = int(obs.get("floor") or 0)
+        hand_n = 0
+        combat_state = obs.get("combat_state")
+        if isinstance(combat_state, dict):
+            hand = combat_state.get("hand")
+            if isinstance(hand, list):
+                hand_n = len(hand)
+        encounter = None
+        if isinstance(combat_state, dict):
+            encounter = combat_state.get("encounter_id") or combat_state.get("encounter")
+        hb_ring.append({
+            "t": time.strftime("%H:%M:%S"),
+            "seed": int(getattr(mcts_config, "seed", 0)),
+            "ep": int(episode_index),
+            "step": int(step_idx),
+            "floor": int(floor),
+            "screen": str(screen_type),
+            "hand_n": int(hand_n),
+            "encounter": encounter if isinstance(encounter, (str, int)) else None,
+        })
+        if heartbeat is not None:
+            try:
+                heartbeat[int(actor_id)] = list(hb_ring)
+            except Exception:
+                pass
+
+    while not bool(stop_flag.value):
+        current_version = int(version_counter.value)
+        if current_version != local_version:
+            if lock is None:
+                copy_weights_from_shared(combat_net, shared_state)
+            else:
+                with lock:
+                    copy_weights_from_shared(combat_net, shared_state)
+            local_version = current_version
+
+        seed = int(getattr(mcts_config, "seed", 0))
+        cfg = mcts_config
+        try:
+            t = float(temperature_start)
+            if int(temperature_decay_versions) > 0:
+                frac = min(1.0, float(current_version) / float(int(temperature_decay_versions)))
+                t = float(temperature_start) + (float(temperature_end) - float(temperature_start)) * frac
+            cfg = dataclasses.replace(
+                mcts_config,
+                seed=seed + 10_000 * int(actor_id) + int(episode_index),
+                temperature=t,
+                progress=int(current_version),
+            )
+        except Exception:
+            pass
+
+        try:
+            if recycle_every > 0 and episodes_since_reset >= recycle_every:
+                new_env = LightspeedSimEnv()
+                _dispose_env(env)
+                env = new_env
+                episodes_since_reset = 0
+
+            episode, metrics = play_episode_split(
+                env,
+                cfg,
+                strategy_network=strategy_net,
+                combat_network=combat_net,
+                heartbeat_fn=_hb_push,
+            )
+            episodes_since_reset += 1
+        except Exception:
+            if quarantine:
+                try:
+                    new_env = LightspeedSimEnv()
+                    _dispose_env(env)
+                    env = new_env
+                    episodes_since_reset = 0
+                except Exception:
+                    pass
+                continue
+            raise
+
+        while not bool(stop_flag.value):
+            try:
+                episode_queue.put((episode, metrics), timeout=1.0)
+                break
+            except queue.Full:
+                pass
+
+        episode_index += 1
+
+
 def learner_worker(
     learner_config: Any,
     episode_queue: Any,
@@ -274,6 +492,7 @@ def learner_worker(
     checkpoint_every = int(
         getattr(learner_config, "checkpoint_every", 0) or learner_config.get("checkpoint_every", 500)
     )
+    h_tgt_floor = float(getattr(learner_config, "h_tgt_floor", 0.0) or learner_config.get("h_tgt_floor", 0.0) or 0.0)
     backup_every = int(getattr(learner_config, "backup_every", 0) or learner_config.get("backup_every", 0))
     checkpoint_path = str(
         getattr(learner_config, "checkpoint_path", "") or learner_config.get("checkpoint_path", "checkpoints/latest.pt")
@@ -349,10 +568,12 @@ def learner_worker(
     transitions_processed = 0
     episodes_seen = 0
 
-    recent_window = 100
+    recent_window = 50
     recent_floors: list[float] = []
     recent_wins: list[float] = []
     recent_act1: list[float] = []
+    recent_combat_steps: list[float] = []
+    recent_strat_steps: list[float] = []
 
     start_time = time.time()
     last_rate_t = time.perf_counter()
@@ -362,10 +583,12 @@ def learner_worker(
 
     last_episode_report_t = time.perf_counter()
     last_episode_report_eps = 0
+    next_episode_report = int(recent_window)
 
     writer = SummaryWriter(log_dir=log_dir)
     max_idle_updates = int(os.environ.get("STS_MAX_IDLE_UPDATES", "0") or 0)
     idle_updates = 0
+    skipped_updates = 0
     replay_ratio_default = float(
         getattr(learner_config, "replay_ratio", 0.0) or learner_config.get("replay_ratio", 2.0)
     )
@@ -434,17 +657,25 @@ def learner_worker(
                     floor_i = float(metrics.get("floor", 0.0) or 0.0)
                     victory_i = float(metrics.get("victory", 0.0) or 0.0)
                     act1_i = float(metrics.get("act1_clear", 0.0) or 0.0)
+                    combat_steps_i = float(metrics.get("combat_steps", 0.0) or 0.0)
+                    strat_steps_i = float(metrics.get("strat_steps", 0.0) or 0.0)
                     recent_floors.append(floor_i)
                     recent_wins.append(victory_i)
                     recent_act1.append(act1_i)
+                    recent_combat_steps.append(combat_steps_i)
+                    recent_strat_steps.append(strat_steps_i)
                     if len(recent_floors) > recent_window:
                         recent_floors = recent_floors[-recent_window:]
                     if len(recent_wins) > recent_window:
                         recent_wins = recent_wins[-recent_window:]
                     if len(recent_act1) > recent_window:
                         recent_act1 = recent_act1[-recent_window:]
+                    if len(recent_combat_steps) > recent_window:
+                        recent_combat_steps = recent_combat_steps[-recent_window:]
+                    if len(recent_strat_steps) > recent_window:
+                        recent_strat_steps = recent_strat_steps[-recent_window:]
 
-                    if episodes_seen % recent_window == 0 and recent_floors and recent_act1:
+                    while episodes_seen >= next_episode_report and recent_floors and recent_act1:
                         dt_eps = max(1e-6, float(time.perf_counter() - last_episode_report_t))
                         de_eps = int(episodes_seen - last_episode_report_eps)
                         eps_per_s = float(de_eps) / dt_eps
@@ -452,17 +683,26 @@ def learner_worker(
                         floor_max = float(max(recent_floors))
                         act1_pct = 100.0 * float(sum(recent_act1)) / float(len(recent_act1))
                         win_pct = 100.0 * float(sum(recent_wins)) / float(len(recent_wins)) if recent_wins else 0.0
+                        combat_steps_mean = float(sum(recent_combat_steps)) / float(max(1, len(recent_combat_steps)))
+                        strat_steps_mean = float(sum(recent_strat_steps)) / float(max(1, len(recent_strat_steps)))
                         print(
                             f"[Episodes] n={recent_window} floor_mean={floor_mean:.1f} "
                             f"floor_max={floor_max:.0f} act1%={act1_pct:.1f}% win%={win_pct:.1f}% eps/s={eps_per_s:.3f}",
                             flush=True,
                         )
+                        print(
+                            f"[Episodes] combat_steps={combat_steps_mean:.1f} strat_steps={strat_steps_mean:.1f}",
+                            flush=True,
+                        )
                         last_episode_report_t = time.perf_counter()
                         last_episode_report_eps = int(episodes_seen)
+                        next_episode_report += int(recent_window)
 
                     writer.add_scalar("Episode/Floor", floor_i, episodes_seen)
                     writer.add_scalar("Episode/Steps", steps_i, episodes_seen)
                     writer.add_scalar("Episode/MCTS_Ratio", float(ratio), episodes_seen)
+                    writer.add_scalar("Episode/Combat_Steps", float(combat_steps_i), episodes_seen)
+                    writer.add_scalar("Episode/Strat_Steps", float(strat_steps_i), episodes_seen)
                     writer.add_scalar("Episode/Win", victory_i, episodes_seen)
                     writer.add_scalar("Episode/HP_End", float(metrics.get("hp_end", 0.0) or 0.0), episodes_seen)
                     writer.add_scalar("Episode/HP_Lost", float(metrics.get("hp_lost", 0.0) or 0.0), episodes_seen)
@@ -538,6 +778,27 @@ def learner_worker(
 
             for _ in range(int(updates)):
                 batch = buffer.sample(batch_size)
+
+                if h_tgt_floor > 0.0:
+                    try:
+                        import torch
+
+                        target_pi = batch.pi
+                        is_mcts = batch.is_mcts
+                        tgt = target_pi / target_pi.sum(dim=-1, keepdim=True).clamp(min=1e-8)
+                        legal = tgt > 0
+                        ent = -((tgt * torch.log(tgt + 1e-8)) * legal.to(tgt.dtype)).sum(dim=-1)
+                        w = is_mcts.to(ent.dtype)
+                        denom = w.sum().clamp(min=1.0)
+                        h_tgt = float((ent * w).sum().detach().cpu().item() / float(denom.detach().cpu().item()))
+                        writer.add_scalar("Policy/H_tgt_batch", float(h_tgt), step)
+                        if h_tgt < float(h_tgt_floor):
+                            skipped_updates += 1
+                            writer.add_scalar("System/Skipped_Updates", float(skipped_updates), step)
+                            print(f"[Learner] H_tgt={h_tgt:.4f} below floor={h_tgt_floor:.2f}, skipping update", flush=True)
+                            continue
+                    except Exception:
+                        pass
                 losses = train_step(network=model, optimizer=optimizer, batch=batch, device=device)
                 if scheduler is not None:
                     scheduler.step()
