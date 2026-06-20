@@ -20,6 +20,7 @@ rollouts/
 runs/
 curriculum/
 .claude/
+.openclaude/
 CLAUDE.md
 fixtures/
 trajectories/
@@ -47,3 +48,7 @@ cmake_install.cmake
 *.vcxproj
 *.vcxproj.filters
 *.vcxproj.user
+
+sim_build/build/
+sim_build/build_py*/
+*.pyd.old.*
