@@ -4,7 +4,7 @@ Research-grade tooling for a **Slay the Spire (A20 Heart) agent**: action maskin
 
 This repo is designed to support fast iteration on agent policies while staying grounded in strict game-state contracts and reproducible, seeded trajectories.
 
-## What I Built (resume-friendly)
+## What I Built
 
 - End-to-end agent “lab” for Slay the Spire: data capture → masking/planning → evaluation → parity checks
 - Contract-driven `obs_v1` interface to decouple game I/O (CommunicationMod) from agent logic
