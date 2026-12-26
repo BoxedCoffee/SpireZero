@@ -63,7 +63,7 @@ def save_checkpoint(
         "optimizer_state": optimizer.state_dict(),
         "ppo_step": learner.step,
         "win_rate": learner.win_rate,
-        "win_history": learner._win_history,
+        "win_history": list(learner._win_history),
         "tier": tier,
         "episode": episode,
     }, tmp)
@@ -82,8 +82,9 @@ def load_checkpoint(
         optimizer.load_state_dict(ckpt["optimizer_state"])
         sanitize_optimizer_state(optimizer)
     learner.step = ckpt.get("ppo_step", 0)
-    learner._win_history = ckpt.get("win_history", [])
-    learner._win_rate = ckpt.get("win_rate", 0.0)
+    learner.set_win_history(ckpt.get("win_history", []))
+    if "win_rate" in ckpt and not learner._win_history:
+        learner._win_rate = float(ckpt.get("win_rate", 0.0))
     return ckpt
 
 

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pathlib
+import tempfile
 from dataclasses import dataclass
 from typing import Any
 
@@ -24,7 +26,14 @@ def make_scheduler(*, optimizer: Any, t_max: int = 2_500_000, eta_min: float = 1
     )
 
 
-def train_step(*, network: Any, optimizer: Any, batch: Any, device: Any | None = None) -> Losses:
+def train_step(
+    *,
+    network: Any,
+    optimizer: Any,
+    batch: Any,
+    device: Any | None = None,
+    max_grad_norm: float = 1.0,
+) -> Losses:
     try:
         import torch
         import torch.nn.functional as F
@@ -41,11 +50,11 @@ def train_step(*, network: Any, optimizer: Any, batch: Any, device: Any | None =
     network.train()
 
     id_specs = (
-        ("hand_ids", "hand_mask", int(MAX_CARD_ID)),
-        ("monster_ids", "monster_mask", int(MAX_MONSTER_ID)),
-        ("deck_ids", "deck_mask", int(MAX_CARD_ID)),
-        ("relic_ids", "relic_mask", int(MAX_RELIC_ID)),
-        ("map_ids", "map_mask", int(MAX_ROOM_ID)),
+        ("hand_ids", "hand_mask", int(getattr(network, "max_card_id", MAX_CARD_ID))),
+        ("monster_ids", "monster_mask", int(getattr(network, "max_monster_id", MAX_MONSTER_ID))),
+        ("deck_ids", "deck_mask", int(getattr(network, "max_card_id", MAX_CARD_ID))),
+        ("relic_ids", "relic_mask", int(getattr(network, "max_relic_id", MAX_RELIC_ID))),
+        ("map_ids", "map_mask", int(getattr(network, "max_room_id", MAX_ROOM_ID))),
     )
 
     for ids_name, mask_name, vocab in id_specs:
@@ -54,16 +63,15 @@ def train_step(*, network: Any, optimizer: Any, batch: Any, device: Any | None =
         if not isinstance(ids_t, torch.Tensor) or not isinstance(mask_t, torch.Tensor):
             continue
         mask_b = mask_t.to(torch.bool)
-        if int(mask_b.sum().item()) <= 0:
+        if not bool(mask_b.any().item()):
             continue
         sel = ids_t[mask_b]
-        if sel.numel() <= 0:
-            continue
         t_min = int(sel.min().item())
         t_max = int(sel.max().item())
         if t_min < 0 or t_max >= int(vocab):
+            dump_path = pathlib.Path(tempfile.gettempdir()) / "spirezero_cursed_batch.pt"
             print("\n[FATAL ANOMALY DETECTED IN BATCH]")
-            print(f"Tensor: {ids_name} | Min: {t_min} | Max: {t_max} | Vocab: {vocab}")
+            print(f"Tensor: {ids_name} | Min: {t_min} | Max: {t_max} | Vocab: {vocab} | Dump: {dump_path}")
             payload: dict[str, Any] = {
                 "offender": ids_name,
                 "min": t_min,
@@ -76,7 +84,7 @@ def train_step(*, network: Any, optimizer: Any, batch: Any, device: Any | None =
                 v = getattr(batch, f.name)
                 if isinstance(v, torch.Tensor):
                     b[f.name] = v.detach().cpu()
-            torch.save(payload, "cursed_batch.pt")
+            torch.save(payload, dump_path)
             raise ValueError(f"OOB data in {ids_name}")
 
     global_feats = batch.global_feats.to(device)
@@ -102,10 +110,11 @@ def train_step(*, network: Any, optimizer: Any, batch: Any, device: Any | None =
     target_pi = batch.pi.to(device)
     target_z = batch.z.to(device)
     is_mcts = batch.is_mcts.to(device)
+    batch_legal = getattr(batch, "legal_mask", None)
 
     optimizer.zero_grad(set_to_none=True)
 
-    pred_pi_logits, pred_v = network(
+    forward_kwargs: dict[str, Any] = dict(
         global_feats=global_feats,
         hand_ids=hand_ids,
         hand_feats=hand_feats,
@@ -123,19 +132,37 @@ def train_step(*, network: Any, optimizer: Any, batch: Any, device: Any | None =
         map_feats=map_feats,
         map_mask=map_mask,
     )
+    if getattr(batch, "reward_card_ids", None) is not None and getattr(batch, "reward_card_mask", None) is not None:
+        forward_kwargs["reward_card_ids"] = batch.reward_card_ids.to(device)
+        forward_kwargs["reward_card_mask"] = batch.reward_card_mask.to(device)
+
+    pred_pi_logits, pred_v = network(**forward_kwargs)
 
     value_loss = F.mse_loss(pred_v, target_z)
 
     target_pi = target_pi / target_pi.sum(dim=-1, keepdim=True).clamp(min=1e-8)
-    legal_mask = target_pi > 0
+    # Use true environment legal mask so unvisited legal moves are penalized properly.
+    if isinstance(batch_legal, torch.Tensor):
+        legal_mask = batch_legal.to(device=device, dtype=torch.bool) | (target_pi > 0)
+    else:
+        legal_mask = target_pi > 0
+
     masked_logits = pred_pi_logits.masked_fill(~legal_mask, -1e9)
     logp = F.log_softmax(masked_logits, dim=-1)
     probs = F.softmax(masked_logits, dim=-1)
 
-    ce_per_sample = -(target_pi * logp).sum(dim=-1)
-    target_entropy_per_sample = -((target_pi * torch.log(target_pi + 1e-8)) * legal_mask.to(target_pi.dtype)).sum(dim=-1)
+    ce_per_sample = -torch.where(target_pi > 0, target_pi * logp, torch.zeros_like(logp)).sum(dim=-1)
+    target_entropy_per_sample = -torch.where(
+        target_pi > 0,
+        target_pi * torch.log(target_pi.clamp(min=1e-8)),
+        torch.zeros_like(target_pi),
+    ).sum(dim=-1)
     kl_per_sample = ce_per_sample - target_entropy_per_sample
-    entropy_per_sample = -((probs * torch.log(probs + 1e-8)) * legal_mask.to(probs.dtype)).sum(dim=-1)
+    entropy_per_sample = -torch.where(
+        legal_mask,
+        probs * torch.log(probs.clamp(min=1e-8)),
+        torch.zeros_like(probs),
+    ).sum(dim=-1)
 
     entropy_coef = 0.01
     policy_per_sample = ce_per_sample - (entropy_coef * entropy_per_sample)
@@ -154,8 +181,13 @@ def train_step(*, network: Any, optimizer: Any, batch: Any, device: Any | None =
         kl = (kl_per_sample * w).sum() / denom
 
     loss = policy_loss + (0.5 * value_loss)
-    loss.backward()
-    optimizer.step()
+    if torch.isfinite(loss):
+        loss.backward()
+        if max_grad_norm > 0.0:
+            torch.nn.utils.clip_grad_norm_(network.parameters(), max_grad_norm)
+        optimizer.step()
+    else:
+        optimizer.zero_grad(set_to_none=True)
 
     return Losses(
         total=float(loss.detach().cpu().item()),
@@ -176,27 +208,16 @@ def save_checkpoint(
     version: int,
     step: int | None = None,
 ) -> None:
-    import os
-    import pathlib
-
-    import torch
-
-    p = pathlib.Path(path)
-    p.parent.mkdir(parents=True, exist_ok=True)
-
-    payload: dict[str, Any] = {
-        "model": network.state_dict(),
-        "optimizer": optimizer.state_dict(),
-        "version": int(version),
-    }
-    if scheduler is not None:
-        payload["scheduler"] = scheduler.state_dict()
+    extra: dict[str, Any] = {"version": int(version)}
     if step is not None:
-        payload["step"] = int(step)
+        extra["step"] = int(step)
 
-    tmp = p.with_suffix(p.suffix + ".tmp")
-    with tmp.open("wb") as f:
-        torch.save(payload, f)
-        f.flush()
-        os.fsync(f.fileno())
-    tmp.replace(p)
+    from spirezero.checkpoint import save_checkpoint_atomic
+
+    save_checkpoint_atomic(
+        path,
+        model=network,
+        optimizer=optimizer,
+        scheduler=scheduler,
+        extra=extra,
+    )

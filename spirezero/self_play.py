@@ -8,7 +8,7 @@ from collections.abc import Callable
 
 import numpy as np
 
-from spirezero.action_mask import get_legal_action_mask
+from spirezero.action_mask import DEFAULT_ACTION_SPACE_CONFIG, get_legal_action_mask
 from spirezero.mcts import ACTION_SPACE_SIZE, NeuralMCTS
 from spirezero.trajectory import Transition, copy_state_v1, copy_state_v2
 
@@ -189,14 +189,16 @@ def play_episode(
         if legal.size <= 0:
             break
 
+        supports_clone = callable(getattr(env._sim, "clone", None))
         root_bytes: bytes | None = None
-        if in_combat:
+        if in_combat and not supports_clone:
             try:
                 root_bytes = env._sim.save_state_to_bytes()
             except Exception:
                 root_bytes = None
 
-        if in_combat and root_bytes is not None:
+        use_mcts = in_combat and (supports_clone or root_bytes is not None)
+        if use_mcts:
             mcts = NeuralMCTS(
                 sim=env._sim,
                 model=network,
@@ -326,9 +328,10 @@ def play_episode(
             Transition(
                 state_v1=copy_state_v1(state),
                 state_v2=copy_state_v2(state_v2),
-                search_type="mcts" if in_combat and root_bytes is not None else "single_step",
+                search_type="mcts" if use_mcts else "single_step",
                 pi=pi.astype(np.float32),
                 reward=0.0,
+                legal_mask=legal_mask.copy(),
             )
         )
 
@@ -539,15 +542,16 @@ def play_episode_split(
         if legal.size <= 0:
             break
 
+        supports_clone = callable(getattr(env._sim, "clone", None))
         root_bytes: bytes | None = None
-        if in_combat:
+        if in_combat and not supports_clone:
             try:
                 root_bytes = env._sim.save_state_to_bytes()
             except Exception:
                 root_bytes = None
 
         search_type = "single_step"
-        if in_combat and root_bytes is not None:
+        if in_combat and (supports_clone or root_bytes is not None):
             mcts = NeuralMCTS(
                 sim=env._sim,
                 model=combat_network,
@@ -678,6 +682,7 @@ def play_episode_split(
                 search_type=str(search_type),
                 pi=pi.astype(np.float32),
                 reward=0.0,
+                legal_mask=legal_mask.copy(),
             )
         )
 

@@ -71,29 +71,23 @@ _DEFAULT_BLOCK = 4
 # Helpers
 # ---------------------------------------------------------------------------
 
-def _alive_monsters(monsters: list[JsonDict]) -> list[JsonDict]:
-    return [
-        m for m in monsters
-        if isinstance(m, dict)
-        and not m.get("is_gone", False)
-        and not m.get("half_dead", False)
-        and not m.get("is_dead", False)
-        and (m.get("current_hp", 1) or 0) > 0
-    ]
+def _alive_monsters_with_slots(monsters: list[JsonDict]) -> list[tuple[int, JsonDict]]:
+    """Return list of (target_slot_1_based, monster_dict) preserving original monster indices."""
+    out: list[tuple[int, JsonDict]] = []
+    for orig_idx, m in enumerate(monsters[: cfg.max_monsters]):
+        if not isinstance(m, dict):
+            continue
+        if m.get("is_gone", False) or m.get("half_dead", False) or m.get("is_dead", False):
+            continue
+        hp = m.get("current_hp")
+        if isinstance(hp, int) and hp <= 0:
+            continue
+        out.append((orig_idx + 1, m))
+    return out
 
 
-def _monster_target_slot(monster_idx_in_alive: int) -> int:
-    """Convert alive-monster list index to action-space target slot (1-based)."""
-    return monster_idx_in_alive + 1
-
-
-def _incoming_damage(monsters: list[JsonDict], player_powers: list[JsonDict]) -> int:
-    """Estimate total damage arriving this turn from all monsters."""
-    weak_active = any(
-        str(p.get("id", "")).lower() == "weakened"
-        for p in player_powers
-        if isinstance(p, dict)
-    )
+def _incoming_damage(monsters: list[JsonDict]) -> int:
+    """Estimate total incoming damage this turn from all alive attacking monsters."""
     total = 0
     for m in monsters:
         if not isinstance(m, dict):
@@ -103,12 +97,11 @@ def _incoming_damage(monsters: list[JsonDict], player_powers: list[JsonDict]) ->
         intent = str(m.get("intent", "")).upper()
         if "ATTACK" not in intent:
             continue
-        base = int(m.get("move_adjusted_damage") or m.get("move_base_damage") or 0)
+        adj = m.get("move_adjusted_damage")
+        base = m.get("move_base_damage")
+        dmg = int(adj) if isinstance(adj, int) and adj >= 0 else (int(base) if isinstance(base, int) and base >= 0 else 0)
         hits = int(m.get("move_hits") or 1)
-        if weak_active:
-            base = int(base * 0.75)
-        monster_block = int(m.get("block") or 0)
-        total += max(0, base - monster_block) * hits
+        total += max(0, dmg) * max(1, hits)
     return total
 
 
@@ -119,7 +112,7 @@ def _card_damage(card: JsonDict, target: JsonDict | None = None) -> int:
 
 def _card_block(card: JsonDict) -> int:
     cid = str(card.get("id", ""))
-    return _BLOCK_VALUE.get(cid, _DEFAULT_BLOCK if card.get("type", "").upper() == "SKILL" else 0)
+    return _BLOCK_VALUE.get(cid, _DEFAULT_BLOCK if str(card.get("type", "")).upper() == "SKILL" else 0)
 
 
 # ---------------------------------------------------------------------------
@@ -129,7 +122,7 @@ def _card_block(card: JsonDict) -> int:
 def get_heuristic_action(obs: JsonDict) -> int:
     """
     Return the integer action index of the best heuristic move.
-    Falls back to end_turn_index if nothing is playable.
+    Always returns a legal action index when at least one legal action exists.
     """
     try:
         mask = get_legal_action_mask(obs)
@@ -147,22 +140,29 @@ def get_heuristic_action(obs: JsonDict) -> int:
     player = combat.get("player") or {}
     hand = combat.get("hand") or []
     all_monsters = combat.get("monsters") or []
-    player_powers = player.get("powers") or []
 
-    alive = _alive_monsters(all_monsters)
-    if not alive:
-        # Combat over — just end turn or proceed
+    alive_with_slots = _alive_monsters_with_slots(all_monsters)
+    if not alive_with_slots:
         if cfg.end_turn_index in legal:
             return cfg.end_turn_index
         return min(legal)
 
-    current_block = int(player.get("block") or 0)
-    current_hp = int(player.get("current_hp") or player.get("hp") or 1)
-    incoming = _incoming_damage(alive, player_powers)
+    slot_to_monster = {slot: m for slot, m in alive_with_slots}
+    alive_monsters = [m for _, m in alive_with_slots]
 
-    # Build playable card lists with decoded action indices
+    current_block = int(player.get("block") or 0)
+    hp_raw = player.get("current_hp") if player.get("current_hp") is not None else player.get("hp")
+    current_hp = int(hp_raw) if hp_raw is not None else 1
+    incoming = _incoming_damage(alive_monsters)
+
+    # Target the lowest-HP alive monster using its true original slot in all_monsters
+    target_slot_best, target_monster = min(
+        alive_with_slots,
+        key=lambda sm: int(sm[1].get("current_hp") if sm[1].get("current_hp") is not None else 999),
+    )
+
     attacks: list[tuple[int, int, int]] = []   # (action_idx, damage, target_slot)
-    blocks: list[tuple[int, int]] = []          # (action_idx, block_value)
+    blocks: list[tuple[int, int]] = []         # (action_idx, block_value)
 
     max_hand = min(len(hand), cfg.max_hand)
     for hand_idx in range(max_hand):
@@ -174,14 +174,10 @@ def get_heuristic_action(obs: JsonDict) -> int:
 
         if ctype == "ATTACK":
             if has_target:
-                # Target the lowest-HP alive monster
-                target_monster = min(alive, key=lambda m: m.get("current_hp", 999))
-                tidx = alive.index(target_monster)
-                target_slot = _monster_target_slot(tidx)
-                action_idx = cfg.play_card_index(hand_idx, target_slot)
+                action_idx = cfg.play_card_index(hand_idx, target_slot_best)
                 if action_idx in legal:
                     dmg = _card_damage(card, target_monster)
-                    attacks.append((action_idx, dmg, target_slot))
+                    attacks.append((action_idx, dmg, target_slot_best))
             else:
                 action_idx = cfg.play_card_index(hand_idx, cfg.NO_TARGET)
                 if action_idx in legal:
@@ -194,46 +190,34 @@ def get_heuristic_action(obs: JsonDict) -> int:
             if action_idx in legal and blk > 0:
                 blocks.append((action_idx, blk))
 
-    # -----------------------------------------------------------------------
     # RULE 0: Survive check
-    # If incoming damage would kill us and we have block cards, block first.
-    # -----------------------------------------------------------------------
     if incoming > 0 and (current_hp + current_block - incoming) <= 0:
         if blocks:
             blocks.sort(key=lambda x: x[1], reverse=True)
             return blocks[0][0]
 
-    # -----------------------------------------------------------------------
     # RULE 1: Lethal check
-    # If an attack kills a monster, play it.
-    # -----------------------------------------------------------------------
     for action_idx, dmg, target_slot in attacks:
         if target_slot == cfg.NO_TARGET:
             continue
-        tidx = target_slot - 1
-        if tidx < len(alive):
-            monster_block = int(alive[tidx].get("block") or 0)
-            monster_hp = int(alive[tidx].get("current_hp") or 999)
+        monster = slot_to_monster.get(target_slot)
+        if monster is not None:
+            monster_block = int(monster.get("block") or 0)
+            monster_hp = int(monster.get("current_hp") if monster.get("current_hp") is not None else 999)
             if (dmg - monster_block) >= monster_hp:
                 return action_idx
 
-    # -----------------------------------------------------------------------
     # RULE 2: Energy dump — highest damage attack on lowest HP monster
-    # -----------------------------------------------------------------------
     if attacks:
         attacks.sort(key=lambda x: x[1], reverse=True)
         return attacks[0][0]
 
-    # -----------------------------------------------------------------------
     # RULE 3: Leftover block — if monsters are attacking
-    # -----------------------------------------------------------------------
     if incoming > current_block and blocks:
         blocks.sort(key=lambda x: x[1], reverse=True)
         return blocks[0][0]
 
-    # -----------------------------------------------------------------------
     # RULE 4: End turn
-    # -----------------------------------------------------------------------
     if cfg.end_turn_index in legal:
         return cfg.end_turn_index
 

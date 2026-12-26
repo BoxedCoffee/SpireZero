@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Final
 
 from spirezero.action_mask import DEFAULT_ACTION_SPACE_CONFIG
@@ -19,73 +18,51 @@ CARD_REWARD_SKIP_INDEX: Final[int] = DEFAULT_ACTION_SPACE_CONFIG.card_reward_ski
 CARD_REWARD_BOWL_INDEX: Final[int] = DEFAULT_ACTION_SPACE_CONFIG.card_reward_bowl_index
 
 
-def _count_enum_members(header_path: Path, enum_name: str) -> int:
-    text = header_path.read_text(encoding="utf-8", errors="ignore")
-    in_enum = False
-    count = 0
-    for raw_line in text.splitlines():
-        line = raw_line.strip()
-        if not in_enum:
-            if f"enum class {enum_name}" in line:
-                in_enum = True
-            continue
-        if line.startswith("};") or line.endswith("};"):
-            break
-        if not line or line.startswith("//") or line.startswith("#"):
-            continue
-        if "//" in line:
-            line = line.split("//", 1)[0].strip()
-        if not line:
-            continue
-        if line.endswith(","):
-            line = line[:-1].strip()
-        if not line:
-            continue
-        name = line.split("=", 1)[0].strip()
-        if not name:
-            continue
-        count += 1
-    return count
-
-
-def _infer_max_ids() -> tuple[int, int, int, int]:
-    repo_root = Path(__file__).resolve().parents[1]
-    cards_h = repo_root / "external" / "sts_lightspeed" / "include" / "constants" / "Cards.h"
-    monsters_h = repo_root / "external" / "sts_lightspeed" / "include" / "constants" / "MonsterIds.h"
-    relics_h = repo_root / "external" / "sts_lightspeed" / "include" / "constants" / "Relics.h"
-    rooms_h = repo_root / "external" / "sts_lightspeed" / "include" / "constants" / "Rooms.h"
-
-    max_card_id = 2048
-    max_monster_id = 512
-    max_relic_id = 512
-    max_room_id = 16
-
-    try:
-        if cards_h.exists():
-            max_card_id = max(_count_enum_members(cards_h, "CardId"), 1)
-        if monsters_h.exists():
-            max_monster_id = max(_count_enum_members(monsters_h, "MonsterId"), 1)
-        if relics_h.exists():
-            max_relic_id = max(_count_enum_members(relics_h, "RelicId"), 1)
-        if rooms_h.exists():
-            max_room_id = max(_count_enum_members(rooms_h, "Room"), 1)
-    except Exception:
-        pass
-
-    return max_card_id, max_monster_id, max_relic_id, max_room_id
-
-
-MAX_CARD_ID, MAX_MONSTER_ID, MAX_RELIC_ID, MAX_ROOM_ID = _infer_max_ids()
+# Frozen vocabulary capacities so checkpoint shapes never drift across environments
+# or submodule checkout states.
+MAX_CARD_ID: Final[int] = 2048
+MAX_MONSTER_ID: Final[int] = 512
+MAX_RELIC_ID: Final[int] = 512
+MAX_ROOM_ID: Final[int] = 16
 
 
 def load_policy_value_net_state_dict(model: "PolicyValueNet", state_dict: dict, *, strict: bool = True):
+    state_dict = dict(state_dict)
+
     if "hand_feat_proj.weight" in state_dict:
         w = state_dict["hand_feat_proj.weight"]
         if isinstance(w, torch.Tensor) and w.ndim == 2 and w.shape[1] == 8 and model.hand_feat_proj.weight.shape[1] == 9:
-            w2 = torch.zeros((w.shape[0], 9), dtype=w.dtype)
+            w2 = torch.zeros((w.shape[0], 9), dtype=w.dtype, device=w.device)
             w2[:, :8] = w
-            state_dict = dict(state_dict)
             state_dict["hand_feat_proj.weight"] = w2
+
+    # Gracefully resize legacy embedding tables trained with smaller scraped enum sizes.
+    # Use model.state_dict() so tied weights (deck_id_embed -> hand_id_embed) are included.
+    dst_state = model.state_dict()
+    for embed_key in (
+        "hand_id_embed.weight",
+        "deck_id_embed.weight",
+        "monster_id_embed.weight",
+        "relic_id_embed.weight",
+        "map_id_embed.weight",
+    ):
+        if embed_key not in state_dict:
+            continue
+        src = state_dict[embed_key]
+        dst_param = dst_state.get(embed_key)
+        if (
+            isinstance(src, torch.Tensor)
+            and dst_param is not None
+            and src.ndim == 2
+            and dst_param.ndim == 2
+            and src.shape[1] == dst_param.shape[1]
+            and src.shape[0] != dst_param.shape[0]
+        ):
+            resized = dst_param.detach().clone().to(dtype=src.dtype, device=src.device)
+            n = min(src.shape[0], dst_param.shape[0])
+            resized[:n] = src[:n]
+            state_dict[embed_key] = resized
+
     return model.load_state_dict(state_dict, strict=strict)
 
 
@@ -138,16 +115,25 @@ class PolicyValueNet(nn.Module):
         nhead: int = 8,
         num_layers: int = 2,
         mlp_hidden: int = 256,
+        max_card_id: int = MAX_CARD_ID,
+        max_monster_id: int = MAX_MONSTER_ID,
+        max_relic_id: int = MAX_RELIC_ID,
+        max_room_id: int = MAX_ROOM_ID,
     ) -> None:
         super().__init__()
 
         if d_model != 2 * id_embed_dim:
             raise ValueError("d_model must equal 2 * id_embed_dim")
 
-        self.hand_id_embed = nn.Embedding(MAX_CARD_ID, id_embed_dim)
+        self.max_card_id = int(max_card_id)
+        self.max_monster_id = int(max_monster_id)
+        self.max_relic_id = int(max_relic_id)
+        self.max_room_id = int(max_room_id)
+
+        self.hand_id_embed = nn.Embedding(self.max_card_id, id_embed_dim)
         self.hand_feat_proj = nn.Linear(9, id_embed_dim)
 
-        self.monster_id_embed = nn.Embedding(MAX_MONSTER_ID, id_embed_dim)
+        self.monster_id_embed = nn.Embedding(self.max_monster_id, id_embed_dim)
         self.monster_feat_proj = nn.Linear(12, id_embed_dim)
 
         enc_layer = nn.TransformerEncoderLayer(
@@ -174,11 +160,11 @@ class PolicyValueNet(nn.Module):
         self.deck_encoder = nn.TransformerEncoder(deck_enc_layer, num_layers=max(1, num_layers), enable_nested_tensor=False)
         self.deck_pool_proj = nn.Sequential(nn.Linear(d_model, 128), nn.GELU())
 
-        self.relic_id_embed = nn.Embedding(MAX_RELIC_ID, 64)
+        self.relic_id_embed = nn.Embedding(self.max_relic_id, 64)
         self.relic_feat_proj = nn.Linear(2, 64)
         self.relic_mlp = nn.Sequential(nn.Linear(128, 64), nn.GELU())
 
-        self.map_id_embed = nn.Embedding(MAX_ROOM_ID, 32)
+        self.map_id_embed = nn.Embedding(self.max_room_id, 32)
         self.map_feat_proj = nn.Linear(3, 32)
         self.map_mlp = nn.Sequential(nn.Linear(64, 64), nn.GELU())
 
@@ -221,6 +207,23 @@ class PolicyValueNet(nn.Module):
                 nn.init.zeros_(last.weight)
                 nn.init.zeros_(last.bias)
 
+    @staticmethod
+    def _encode_set(
+        x: torch.Tensor,
+        mask: torch.Tensor,
+        encoder: nn.TransformerEncoder,
+    ) -> torch.Tensor:
+        pad = ~mask.to(torch.bool)
+        all_pad = pad.all(dim=1)
+        if bool(all_pad.any()):
+            pad = pad.clone()
+            pad[all_pad, 0] = False
+            x = x.clone()
+            x[all_pad, 0] = 0.0
+        out = encoder(x, src_key_padding_mask=pad)
+        w = mask.to(out.dtype).unsqueeze(-1)
+        return (out * w).sum(dim=1) / w.sum(dim=1).clamp(min=1.0)
+
     def forward(
         self,
         *,
@@ -249,80 +252,45 @@ class PolicyValueNet(nn.Module):
             hand_mask.to(torch.bool),
             hand_ids.to(torch.long),
             torch.zeros_like(hand_ids, dtype=torch.long),
-        ).clamp(min=0, max=MAX_CARD_ID - 1)
-
+        ).clamp(min=0, max=self.max_card_id - 1)
         hand_x = torch.cat([self.hand_id_embed(hand_ids_safe), self.hand_feat_proj(hand_feats)], dim=-1)
-        hand_pad = ~hand_mask.to(torch.bool)
-        all_hand_pad = hand_pad.all(dim=1)
-        if bool(all_hand_pad.any()):
-            hand_pad = hand_pad.clone()
-            hand_pad[all_hand_pad, 0] = False
-            hand_x = hand_x.clone()
-            hand_x[all_hand_pad, 0] = 0.0
-        hand_x = self.hand_encoder(hand_x, src_key_padding_mask=hand_pad)
-
-        hand_w = hand_mask.to(hand_x.dtype).unsqueeze(-1)
-        hand_sum = (hand_x * hand_w).sum(dim=1)
-        hand_den = hand_w.sum(dim=1).clamp(min=1.0)
-        hand_pool = hand_sum / hand_den
+        hand_pool = self._encode_set(hand_x, hand_mask, self.hand_encoder)
 
         monster_ids_safe = torch.where(
             monster_mask.to(torch.bool),
             monster_ids.to(torch.long),
             torch.zeros_like(monster_ids, dtype=torch.long),
-        ).clamp(min=0, max=MAX_MONSTER_ID - 1)
-
+        ).clamp(min=0, max=self.max_monster_id - 1)
         monster_x = torch.cat([self.monster_id_embed(monster_ids_safe), self.monster_feat_proj(monster_feats)], dim=-1)
-        monster_pad = ~monster_mask.to(torch.bool)
-        all_monster_pad = monster_pad.all(dim=1)
-        if bool(all_monster_pad.any()):
-            monster_pad = monster_pad.clone()
-            monster_pad[all_monster_pad, 0] = False
-            monster_x = monster_x.clone()
-            monster_x[all_monster_pad, 0] = 0.0
-        monster_x = self.monster_encoder(monster_x, src_key_padding_mask=monster_pad)
-
-        monster_w = monster_mask.to(monster_x.dtype).unsqueeze(-1)
-        monster_sum = (monster_x * monster_w).sum(dim=1)
-        monster_den = monster_w.sum(dim=1).clamp(min=1.0)
-        monster_pool = monster_sum / monster_den
+        monster_pool = self._encode_set(monster_x, monster_mask, self.monster_encoder)
 
         deck_ids_safe = torch.where(
             deck_mask.to(torch.bool),
             deck_ids.to(torch.long),
             torch.zeros_like(deck_ids, dtype=torch.long),
-        ).clamp(min=0, max=MAX_CARD_ID - 1)
+        ).clamp(min=0, max=self.max_card_id - 1)
         deck_x = torch.cat([self.deck_id_embed(deck_ids_safe), self.deck_feat_proj(deck_feats)], dim=-1)
-        deck_pad = ~deck_mask.to(torch.bool)
-        deck_x = self.deck_encoder(deck_x, src_key_padding_mask=deck_pad)
-        deck_w = deck_mask.to(deck_x.dtype).unsqueeze(-1)
-        deck_sum = (deck_x * deck_w).sum(dim=1)
-        deck_den = deck_w.sum(dim=1).clamp(min=1.0)
-        deck_pool = self.deck_pool_proj(deck_sum / deck_den)
+        deck_pool = self.deck_pool_proj(self._encode_set(deck_x, deck_mask, self.deck_encoder))
 
         relic_ids_safe = torch.where(
             relic_mask.to(torch.bool),
             relic_ids.to(torch.long),
             torch.zeros_like(relic_ids, dtype=torch.long),
-        ).clamp(min=0, max=MAX_RELIC_ID - 1)
+        ).clamp(min=0, max=self.max_relic_id - 1)
         relic_x = torch.cat([self.relic_id_embed(relic_ids_safe), self.relic_feat_proj(relic_feats)], dim=-1)
         relic_x = self.relic_mlp(relic_x)
         relic_w = relic_mask.to(relic_x.dtype).unsqueeze(-1)
-        relic_sum = (relic_x * relic_w).sum(dim=1)
-        relic_den = relic_w.sum(dim=1).clamp(min=1.0)
-        relic_pool = relic_sum / relic_den
+        relic_pool = (relic_x * relic_w).sum(dim=1) / relic_w.sum(dim=1).clamp(min=1.0)
 
         map_ids_safe = torch.where(
             map_mask.to(torch.bool),
             map_ids.to(torch.long),
             torch.zeros_like(map_ids, dtype=torch.long),
-        ).clamp(min=0, max=MAX_ROOM_ID - 1)
+        ).clamp(min=0, max=self.max_room_id - 1)
         map_x = torch.cat([self.map_id_embed(map_ids_safe), self.map_feat_proj(map_feats)], dim=-1)
         map_x = self.map_mlp(map_x)
         map_w = map_mask.to(map_x.dtype).unsqueeze(-1)
-        map_sum = (map_x * map_w).sum(dim=1)
-        map_den = map_w.sum(dim=1).clamp(min=1.0)
-        map_pool = map_sum / map_den
+        map_pool = (map_x * map_w).sum(dim=1) / map_w.sum(dim=1).clamp(min=1.0)
 
         ctx = torch.cat([hand_pool, monster_pool, global_x, deck_pool, relic_pool, map_pool], dim=-1)
 
@@ -332,7 +300,7 @@ class PolicyValueNet(nn.Module):
             if reward_card_ids.dim() == 2 and reward_card_mask.dim() == 2 and reward_card_ids.shape[1] == MAX_CARD_REWARD:
                 mask = reward_card_mask.to(torch.bool)
                 ids_safe = torch.where(mask, reward_card_ids.to(torch.long), torch.zeros_like(reward_card_ids, dtype=torch.long))
-                ids_safe = ids_safe.clamp(min=0, max=MAX_CARD_ID - 1)
+                ids_safe = ids_safe.clamp(min=0, max=self.max_card_id - 1)
 
                 opt = self.hand_id_embed(ids_safe)
                 w = mask.to(opt.dtype).unsqueeze(-1)

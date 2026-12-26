@@ -100,13 +100,15 @@ def play_act1_episode_strategy_mcts(
             break
 
         if in_combat:
-            root_bytes: bytes | None
-            try:
-                root_bytes = env._sim.save_state_to_bytes()
-            except Exception:
-                root_bytes = None
+            supports_clone = callable(getattr(env._sim, "clone", None))
+            root_bytes: bytes | None = None
+            if not supports_clone:
+                try:
+                    root_bytes = env._sim.save_state_to_bytes()
+                except Exception:
+                    root_bytes = None
 
-            if root_bytes is None:
+            if root_bytes is None and not supports_clone:
                 action = int(legal[0])
             else:
                 mcts = NeuralMCTS(
@@ -128,7 +130,8 @@ def play_act1_episode_strategy_mcts(
                     pi = pi / s
 
                 action = _sample_action(pi, rng) if bool(mcts_cfg.sample_actions) else int(pi.argmax())
-                env._sim.load_state_from_bytes(root_bytes)
+                if root_bytes is not None:
+                    env._sim.load_state_from_bytes(root_bytes)
 
             try:
                 env.step_tensor_v1(int(action))

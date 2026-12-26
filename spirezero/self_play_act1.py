@@ -35,7 +35,7 @@ import torch
 import torch.nn.functional as F
 
 from spirezero.action_mask import DEFAULT_ACTION_SPACE_CONFIG, get_legal_action_mask
-from spirezero.self_play_combat import Transition, compute_gae_returns
+from spirezero.self_play_combat import Transition, compute_gae_returns, _extract_hp, _extract_max_hp
 
 JsonDict = dict[str, Any]
 
@@ -45,6 +45,7 @@ ACT1_FLOOR_LIMIT: int = 17
 MAX_STEPS_DEFAULT: int = 1200
 STAGNATION_STEPS: int = int(os.environ.get("STS_STAGNATION_STEPS", "150"))
 TRUNCATION_PENALTY: float = -0.2
+DEATH_PENALTY: float = -1.0
 
 HP_PENALTY_COEFF: float = 0.005
 FLOOR_REWARD_PER_FLOOR: float = 0.5 / float(ACT1_FLOOR_LIMIT)
@@ -72,6 +73,7 @@ class Act1Episode:
     terminal_screen: str = ""
     truncated: bool = False
     worker_id: int = -1
+    last_value: float = 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -191,11 +193,9 @@ def play_act1_episode(
     v2 = _alloc_v2_bufs()
 
     obs = _obs_v1(env)
-    prev_hp = int(obs.get("current_hp") or 80)
-    max_hp = int(obs.get("max_hp") or 80)
+    prev_hp = _extract_hp(obs, default=80)
+    max_hp = _extract_max_hp(obs, default=80)
     prev_floor = int(obs.get("floor") or 0)
-    prev_in_combat = isinstance(obs.get("combat_state"), dict)
-    prev_room_type = str(obs.get("room_type", "")).upper()
 
     stagnant_steps = 0
     last_total_hp: int | None = None
@@ -228,7 +228,7 @@ def play_act1_episode(
                     mhp = m.get("current_hp")
                     if isinstance(mhp, int) and mhp > 0:
                         total_monster_hp += int(mhp)
-            total_hp = int(obs.get("current_hp") or 0) + int(total_monster_hp)
+            total_hp = _extract_hp(obs, default=0) + int(total_monster_hp)
             if last_total_hp is None:
                 last_total_hp = total_hp
                 stagnant_steps = 0
@@ -273,8 +273,8 @@ def play_act1_episode(
             if bad:
                 break
 
-        stored_tensors = tensors
-        if device.type == "cpu" and os.environ.get("STS_MP_SAFE_TENSORS", "1") != "0":
+        stored_tensors: dict[str, Any] = tensors
+        if os.environ.get("STS_MP_SAFE_TENSORS", "1") != "0":
             stored_tensors = {k: v.detach().cpu().numpy().copy() for k, v in tensors.items()}
 
         # Network forward
@@ -300,10 +300,8 @@ def play_act1_episode(
         log_prob = float(dist.log_prob(action_tensor).item())
         value = float(value_pred.squeeze().item())
 
-        hp_before = int(obs.get("current_hp") or prev_hp)
+        hp_before = _extract_hp(obs, default=prev_hp)
         floor_before = int(obs.get("floor") or prev_floor)
-        in_combat_before = isinstance(obs.get("combat_state"), dict)
-        room_type_before = str(obs.get("room_type", "")).upper()
 
         # Step — updates V1 tensors atomically
         try:
@@ -322,8 +320,10 @@ def play_act1_episode(
                         flush=True,
                     )
             try:
-                env.step_tensor_v1(int(legal_indices[0]))
-                action = int(legal_indices[0])
+                fallback_action = int(legal_indices[0])
+                env.step_tensor_v1(fallback_action)
+                action = fallback_action
+                log_prob = float(dist.log_prob(torch.tensor(action, device=device)).item())
             except Exception:
                 break
 
@@ -353,10 +353,9 @@ def play_act1_episode(
                 heartbeat_fn(next_obs, int(_step) + 1)
             except Exception:
                 pass
-        next_hp = int(next_obs.get("current_hp") or 0)
+        next_hp = _extract_hp(next_obs, default=0)
         next_floor = int(next_obs.get("floor") or floor_before)
-        next_in_combat = isinstance(next_obs.get("combat_state"), dict)
-        next_max_hp = int(next_obs.get("max_hp") or max_hp)
+        next_max_hp = _extract_max_hp(next_obs, default=max_hp)
 
         # Shaped per-step reward
         shaped: float = 0.0
@@ -369,7 +368,7 @@ def play_act1_episode(
         next_screen = str(next_obs.get("screen_type", "NONE")).upper()
         next_floor_val = int(next_obs.get("floor") or next_floor)
         if next_screen == "GAME_OVER" or next_hp <= 0:
-            reward = shaped + bonus
+            reward = shaped + bonus + float(DEATH_PENALTY)
             done = True
         elif env.is_terminal(next_obs) or next_floor_val >= ACT1_FLOOR_LIMIT:
             reward = shaped + bonus + 1.0
@@ -398,8 +397,6 @@ def play_act1_episode(
 
         prev_hp = next_hp
         prev_floor = next_floor_val
-        prev_in_combat = next_in_combat
-        prev_room_type = str(next_obs.get("room_type", "")).upper()
         max_hp = next_max_hp
 
         if done:
@@ -408,10 +405,19 @@ def play_act1_episode(
 
     else:
         episode.truncated = True
+        # Bootstrap from true V(s_T) when truncated by max_steps (keep t.done = False
+        # so compute_act1_returns uses episode.last_value instead of zeroing it).
+        try:
+            _fill_v2(env, v2)
+            final_tensors = _build_tensors(env, v2, device)
+            with torch.no_grad():
+                _, final_val = model(**final_tensors)
+            episode.last_value = float(torch.nan_to_num(final_val, nan=0.0).squeeze().item())
+        except Exception:
+            episode.last_value = 0.0
         if episode.transitions:
             t = episode.transitions[-1]
             t.reward = float(np.clip(float(t.reward) + float(TRUNCATION_PENALTY), -2.0, 2.0))
-            t.done = True
 
     episode.floor_reached = prev_floor
     episode.hp_end = prev_hp
@@ -440,7 +446,7 @@ def compute_act1_returns(
     """
     if not episode.transitions:
         return [], []
-    last_value = episode.transitions[-1].value if not episode.transitions[-1].done else 0.0
+    last_value = 0.0 if episode.transitions[-1].done else float(getattr(episode, "last_value", 0.0))
     advantages, returns = compute_gae_returns(
         episode,   # type: ignore[arg-type]  # duck-typed via .transitions
         gamma=gamma,

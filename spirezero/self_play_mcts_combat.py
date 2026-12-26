@@ -28,11 +28,11 @@ def play_combat_episode(
         env.reset_tensor_v1(seed=int(mcts_config.seed), character_class="ironclad", ascension=0)
 
     tier_dir = Path(curriculum_dir) / curriculum_tier
-    candidates = list(tier_dir.glob("*.json"))
+    candidates = sorted(tier_dir.glob("*.json"))
     if not candidates:
         raise RuntimeError(f"no combat snapshots found in {tier_dir}")
 
-    snapshot_json = random.choice(candidates).read_text(encoding="utf-8")
+    snapshot_json = rng.choice(candidates).read_text(encoding="utf-8")
     env._sim.load_combat_state(snapshot_json)
 
     env._sim.write_state_v1_into(
@@ -81,13 +81,15 @@ def play_combat_episode(
         if legal.size <= 0:
             break
 
+        supports_clone = callable(getattr(env._sim, "clone", None))
         root_bytes: bytes | None = None
-        try:
-            root_bytes = env._sim.save_state_to_bytes()
-        except Exception:
-            root_bytes = None
+        if not supports_clone:
+            try:
+                root_bytes = env._sim.save_state_to_bytes()
+            except Exception:
+                root_bytes = None
 
-        if root_bytes is None:
+        if root_bytes is None and not supports_clone:
             pi = np.zeros((ACTION_SPACE_SIZE,), dtype=np.float32)
             pi[legal] = 1.0 / float(legal.size)
         else:
@@ -160,6 +162,7 @@ def play_combat_episode(
                 search_type="mcts",
                 pi=pi.astype(np.float32),
                 reward=0.0,
+                legal_mask=legal_mask.copy(),
             )
         )
 
@@ -173,8 +176,19 @@ def play_combat_episode(
     end_max_hp = float(obs.get("max_hp") or 0.0)
     end_gold = float(obs.get("gold") or 0.0)
     game_over = str(obs.get("screen_type", "")).upper() == "GAME_OVER"
+    still_in_combat = isinstance(obs.get("combat_state"), dict)
 
-    terminal = 1.0 if (not game_over and end_hp > 0.0) else -1.0
+    if game_over or end_hp <= 0.0:
+        terminal = -1.0
+        forced_terminal = 0.0
+    elif still_in_combat:
+        # Timed out at max_steps without finishing combat — penalize stalling instead of rewarding +1.0.
+        terminal = -0.2
+        forced_terminal = 1.0
+    else:
+        terminal = 1.0
+        forced_terminal = 0.0
+
     hp_lost = max(0.0, float(start_hp) - float(end_hp))
     final_return = terminal - float(hp_lost) * 0.02
     final_return = float(np.clip(final_return, -1.0, 1.0))
@@ -196,7 +210,7 @@ def play_combat_episode(
         "gold_end": float(end_gold),
         "combat_hp_lost": float(hp_lost),
         "hp_lost": float(hp_lost),
-        "forced_terminal": 0.0,
+        "forced_terminal": float(forced_terminal),
     }
 
     return episode, metrics

@@ -16,6 +16,7 @@ class Transition:
     search_type: str
     pi: np.ndarray
     reward: float
+    legal_mask: np.ndarray | None = None
 
 
 def copy_state_v1(state_v1: StateV1) -> StateV1:

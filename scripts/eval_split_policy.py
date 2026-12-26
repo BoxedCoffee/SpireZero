@@ -13,21 +13,14 @@ repo_root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(repo_root))
 
 from spirezero.action_mask import get_legal_action_mask
+from spirezero.checkpoint import load_checkpoint_compat
 from spirezero.lightspeed_env import LightspeedSimEnv
-from spirezero.network import PolicyValueNet, load_policy_value_net_state_dict
+from spirezero.network import PolicyValueNet
 
 
 def _load_model(path: str, *, device: torch.device) -> PolicyValueNet:
-    ckpt = torch.load(path, map_location="cpu", weights_only=False)
-    state = None
-    if isinstance(ckpt, dict):
-        state = ckpt.get("model_state")
-        if not isinstance(state, dict):
-            state = ckpt.get("model")
-    if not isinstance(state, dict):
-        raise ValueError(f"checkpoint missing model weights: {path}")
     model = PolicyValueNet().to(device)
-    load_policy_value_net_state_dict(model, state, strict=False)
+    load_checkpoint_compat(path, model=model, strict=False)
     model.eval()
     return model
 
@@ -54,6 +47,8 @@ def _policy_action(
     map_ids: np.ndarray,
     map_feats: np.ndarray,
     map_mask: np.ndarray,
+    reward_card_ids: np.ndarray,
+    reward_card_mask: np.ndarray,
     temperature: float,
 ) -> int:
     legal_mask = get_legal_action_mask(obs)
@@ -72,6 +67,15 @@ def _policy_action(
         map_feats,
         map_mask,
     )
+    if callable(getattr(env._sim, "write_card_reward_into", None)):
+        try:
+            env._sim.write_card_reward_into(reward_card_ids, reward_card_mask)
+        except Exception:
+            reward_card_ids.fill(0)
+            reward_card_mask.fill(False)
+    else:
+        reward_card_ids.fill(0)
+        reward_card_mask.fill(False)
 
     deck_ids_safe = np.where(deck_mask, deck_ids, 0).astype(np.int64)
     relic_ids_safe = np.where(relic_mask, relic_ids, 0).astype(np.int64)
@@ -100,6 +104,8 @@ def _policy_action(
             map_ids=_t(map_ids_safe, device=device),
             map_feats=_t(map_feats, device=device),
             map_mask=_t(map_mask, device=device),
+            reward_card_ids=_t(reward_card_ids, device=device),
+            reward_card_mask=_t(reward_card_mask, device=device),
         )
 
     logits = policy_logits.squeeze(0)
@@ -152,6 +158,8 @@ def main() -> None:
     map_ids = np.zeros((15,), dtype=np.int32)
     map_feats = np.zeros((15, 3), dtype=np.float32)
     map_mask = np.zeros((15,), dtype=np.bool_)
+    reward_card_ids = np.zeros((5,), dtype=np.int32)
+    reward_card_mask = np.zeros((5,), dtype=np.bool_)
 
     floors: list[int] = []
     wins = 0
@@ -212,6 +220,8 @@ def main() -> None:
                     map_ids=map_ids,
                     map_feats=map_feats,
                     map_mask=map_mask,
+                    reward_card_ids=reward_card_ids,
+                    reward_card_mask=reward_card_mask,
                     temperature=float(temp),
                 )
             except Exception:

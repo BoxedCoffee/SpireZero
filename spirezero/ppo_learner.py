@@ -17,6 +17,8 @@ The BC coefficient is annealed based on win_rate:
 """
 from __future__ import annotations
 
+import collections
+import logging
 import random
 from dataclasses import dataclass
 
@@ -24,6 +26,8 @@ import torch
 import torch.nn.functional as F
 
 from spirezero.self_play_combat import Transition, compute_gae_returns, CombatEpisode
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -62,7 +66,7 @@ class PPOLearner:
         )
 
         # Win rate tracking
-        self._win_history: list[int] = []
+        self._win_history: collections.deque[int] = collections.deque(maxlen=config.win_rate_window)
         self._win_rate: float = 0.0
 
         # Step counter
@@ -72,15 +76,30 @@ class PPOLearner:
     def win_rate(self) -> float:
         return self._win_rate
 
-    def record_episode(self, episode: CombatEpisode) -> None:
-        """Update rolling win rate."""
-        self._win_history.append(1 if episode.win else 0)
-        if len(self._win_history) > self.cfg.win_rate_window:
-            self._win_history.pop(0)
+    def set_win_history(self, history: list[int] | collections.deque[int]) -> None:
+        """Restore rolling win history while preserving the configured window size."""
+        self._win_history = collections.deque(
+            (int(x) for x in history),
+            maxlen=self.cfg.win_rate_window,
+        )
         self._win_rate = (
             sum(self._win_history) / len(self._win_history)
             if self._win_history else 0.0
         )
+
+    def record_outcome(self, win: bool) -> None:
+        """Record a single win/loss outcome and update rolling win rate."""
+        if not isinstance(self._win_history, collections.deque):
+            self._win_history = collections.deque(self._win_history, maxlen=self.cfg.win_rate_window)
+        self._win_history.append(1 if win else 0)
+        self._win_rate = (
+            sum(self._win_history) / len(self._win_history)
+            if self._win_history else 0.0
+        )
+
+    def record_episode(self, episode: CombatEpisode) -> None:
+        """Update rolling win rate."""
+        self.record_outcome(bool(episode.win))
 
     def bc_coefficient(self) -> float:
         """BC loss weight, annealed to 0 as win rate improves."""
@@ -101,7 +120,8 @@ class PPOLearner:
         for ep in episodes:
             if not ep.transitions:
                 continue
-            last_val = ep.transitions[-1].value if not ep.transitions[-1].done else 0.0
+            # Use true V(s_T) stored on truncated episodes rather than V(s_{T-1}).
+            last_val = 0.0 if ep.transitions[-1].done else float(getattr(ep, "last_value", 0.0))
             advs, rets = compute_gae_returns(
                 ep, gamma=self.cfg.gamma, lam=self.cfg.lam, last_value=last_val
             )
@@ -130,8 +150,11 @@ class PPOLearner:
             return {}
 
         adv_arr = torch.tensor(advantages, dtype=torch.float32, device=self.device)
-        adv_std = adv_arr.std().clamp(min=1e-4)
-        adv_arr = (adv_arr - adv_arr.mean()) / (adv_std + 1e-8)
+        if n > 1:
+            adv_std = adv_arr.std(unbiased=False).clamp(min=1e-4)
+            adv_arr = (adv_arr - adv_arr.mean()) / (adv_std + 1e-8)
+        else:
+            adv_arr = adv_arr - adv_arr.mean()
 
         ret_arr = torch.tensor(returns, dtype=torch.float32, device=self.device)
         old_log_probs = torch.tensor(
@@ -148,7 +171,9 @@ class PPOLearner:
         )
 
         legal_masks = torch.stack([
-            torch.from_numpy(t.legal_mask).to(self.device)
+            t.legal_mask.to(device=self.device, dtype=torch.bool)
+            if torch.is_tensor(t.legal_mask)
+            else torch.from_numpy(t.legal_mask).to(device=self.device, dtype=torch.bool)
             for t in transitions
         ])
 
@@ -180,7 +205,8 @@ class PPOLearner:
                 mb_transitions = [transitions[i] for i in mb_idx]
                 try:
                     batched_tensors = _stack_obs_tensors(mb_transitions, self.device)
-                except Exception:
+                except Exception as exc:
+                    logger.warning("Skipping PPO minibatch due to tensor stacking error: %s", exc)
                     continue
 
                 policy_logits, value_pred = self.model(**batched_tensors)
@@ -209,10 +235,23 @@ class PPOLearner:
                 policy_loss = -torch.min(surr1, surr2).mean()
 
                 value_loss = F.mse_loss(value_pred, mb_ret)
-                entropy = -(probs_all * log_probs_all.clamp(min=-20)).sum(dim=-1).mean()
+                safe_log_probs = torch.where(
+                    mb_legal,
+                    log_probs_all,
+                    torch.zeros_like(log_probs_all),
+                )
+                entropy = -(probs_all * safe_log_probs).sum(dim=-1).mean()
 
                 if c_bc > 0:
-                    bc_loss = F.cross_entropy(masked_logits, mb_heuristic)
+                    valid_bc = (
+                        (mb_heuristic >= 0)
+                        & (mb_heuristic < mb_legal.shape[1])
+                        & mb_legal.gather(1, mb_heuristic.clamp(0, mb_legal.shape[1] - 1).unsqueeze(1)).squeeze(1)
+                    )
+                    if bool(valid_bc.any().item()):
+                        bc_loss = F.cross_entropy(masked_logits[valid_bc], mb_heuristic[valid_bc])
+                    else:
+                        bc_loss = torch.tensor(0.0, device=self.device)
                 else:
                     bc_loss = torch.tensor(0.0, device=self.device)
 

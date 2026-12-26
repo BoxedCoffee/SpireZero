@@ -8,18 +8,62 @@ from typing import Any
 import numpy as np
 
 from spirezero.action_mask import DEFAULT_ACTION_SPACE_CONFIG, get_legal_action_mask
+from spirezero.tensor_bridge import StateBuffers
 
 
 ACTION_SPACE_SIZE = DEFAULT_ACTION_SPACE_CONFIG.size
 
 
+def _evaluate_terminal_outcome(obs: dict[str, Any]) -> float | None:
+    """Return terminal value (+1.0 win, -1.0 loss) if combat/run ended, else None."""
+    screen = str(obs.get("screen_type", "NONE")).upper()
+    combat = obs.get("combat_state")
+    player = combat.get("player") if isinstance(combat, dict) else None
+
+    hp_raw = None
+    if isinstance(player, dict) and player.get("current_hp") is not None:
+        hp_raw = player.get("current_hp")
+    elif obs.get("current_hp") is not None:
+        hp_raw = obs.get("current_hp")
+    hp = int(hp_raw) if hp_raw is not None else 1
+
+    if screen == "GAME_OVER" or hp <= 0:
+        return -1.0
+
+    if screen in {"VICTORY", "COMPLETE", "COMBAT_REWARD"}:
+        return 1.0
+
+    # If combat_state disappeared without GAME_OVER and player is alive, combat was won.
+    if not isinstance(combat, dict) and screen not in {"HAND_SELECT", "GRID"}:
+        return 1.0
+
+    # Check if all monsters are dead/gone during combat.
+    if isinstance(combat, dict):
+        monsters = combat.get("monsters")
+        if isinstance(monsters, list) and len(monsters) > 0:
+            any_alive = any(
+                isinstance(m, dict)
+                and not m.get("is_gone", False)
+                and not m.get("is_dead", False)
+                and not m.get("half_dead", False)
+                and int(m.get("current_hp") or 0) > 0
+                for m in monsters
+            )
+            if not any_alive:
+                return 1.0
+
+    return None
+
+
 @dataclass(slots=True)
 class Node:
-    state_bytes: bytes
+    state_bytes: bytes | None
     prior_probability: float
     visit_count: int = 0
     value_sum: float = 0.0
     children: dict[int, "Node"] = field(default_factory=dict)
+    terminal_value: float | None = None
+    state_sim: Any | None = None
 
     @property
     def q_value(self) -> float:
@@ -33,7 +77,11 @@ class Node:
 
     @property
     def is_terminal(self) -> bool:
-        return len(self.state_bytes) == 0
+        return self.terminal_value is not None
+
+    @property
+    def is_materialized(self) -> bool:
+        return self.state_sim is not None or (self.state_bytes is not None and len(self.state_bytes) > 0)
 
     def select_child(self, *, c_puct: float, rng: random.Random) -> tuple[int, "Node"]:
         if not self.children:
@@ -175,12 +223,19 @@ class NeuralMCTS:
         self._dirichlet_alpha = float(dirichlet_alpha)
         self._dirichlet_epsilon = float(dirichlet_epsilon)
         self._rng = rng or random.Random(0)
+        # Upper bound 2**31 - 1 keeps compatibility with both random.Random and np.random.RandomState on Windows.
+        self._np_rng = np.random.default_rng(int(self._rng.randint(0, 2**31 - 1)))
         self._heartbeat_fn = heartbeat_fn
-        self._buffers = TensorV1Buffers.allocate()
-        self._buffers_v2 = TensorV2Buffers.allocate()
+        self._state_buffers = StateBuffers.allocate()
+        self._supports_clone = callable(getattr(sim, "clone", None))
 
-    def run(self, *, root_state_bytes: bytes, num_simulations: int) -> Node:
-        root = Node(state_bytes=root_state_bytes, prior_probability=1.0)
+    def run(self, *, root_state_bytes: bytes | None = None, num_simulations: int) -> Node:
+        root_sim = self._sim.clone() if self._supports_clone else None
+        root = Node(
+            state_bytes=root_state_bytes,
+            prior_probability=1.0,
+            state_sim=root_sim,
+        )
         for _ in range(int(num_simulations)):
             self._simulate(root)
         return root
@@ -188,18 +243,68 @@ class NeuralMCTS:
     def select_action(self, root: Node) -> int:
         if not root.children:
             raise RuntimeError("root has no children; run search first")
-        return max(root.children.items(), key=lambda kv: kv[1].visit_count)[0]
+        max_visits = max(child.visit_count for child in root.children.values())
+        best_actions = [a for a, c in root.children.items() if c.visit_count == max_visits]
+        return int(self._rng.choice(best_actions))
+
+    def _materialize_child(self, parent: Node, action: int, child: Node) -> Any | None:
+        """Lazily step parent state by `action` to populate `child`."""
+        if parent.state_sim is not None:
+            sim_copy = parent.state_sim.clone()
+            try:
+                sim_copy.step(int(action))
+            except Exception:
+                child.terminal_value = -1.0
+                return None
+            obs = sim_copy.get_state_dict()
+            term = _evaluate_terminal_outcome(obs)
+            if term is not None:
+                child.terminal_value = term
+                return None
+            child.state_sim = sim_copy
+            return sim_copy
+
+        if parent.state_bytes is None or len(parent.state_bytes) == 0:
+            child.terminal_value = 0.0
+            return None
+
+        self._sim.load_state_from_bytes(parent.state_bytes)
+        try:
+            self._sim.step(int(action))
+        except Exception:
+            child.terminal_value = -1.0
+            return None
+
+        obs = self._sim.get_state_dict()
+        term = _evaluate_terminal_outcome(obs)
+        if term is not None:
+            child.terminal_value = term
+            child.state_bytes = b""
+            return None
+
+        try:
+            child.state_bytes = self._sim.save_state_to_bytes()
+        except Exception:
+            child.terminal_value = _evaluate_terminal_outcome(obs)
+            if child.terminal_value is None:
+                child.terminal_value = 0.0
+            child.state_bytes = b""
+            return None
+        return self._sim
 
     def _simulate(self, root: Node) -> None:
         node = root
         path: list[Node] = [node]
 
         while node.is_expanded and not node.is_terminal:
-            _, node = node.select_child(c_puct=self._c_puct, rng=self._rng)
+            action, child = node.select_child(c_puct=self._c_puct, rng=self._rng)
+            if not child.is_terminal and not child.is_materialized:
+                self._materialize_child(node, action, child)
+            node = child
             path.append(node)
 
         if node.is_terminal:
-            value = 0.0
+            value = float(node.terminal_value or 0.0)
         else:
             value = self._expand_and_evaluate(node, add_dirichlet_noise=(node is root), depth=len(path) - 1)
 
@@ -209,27 +314,46 @@ class NeuralMCTS:
 
     def _expand_and_evaluate(self, node: Node, *, add_dirichlet_noise: bool = False, depth: int = 0) -> float:
         if node.is_terminal:
-            return 0.0
+            return float(node.terminal_value or 0.0)
 
-        self._sim.load_state_from_bytes(node.state_bytes)
-        obs = self._sim.get_state_dict()
+        if node.state_sim is not None:
+            active_sim = node.state_sim
+        else:
+            if not node.state_bytes:
+                node.terminal_value = 0.0
+                return 0.0
+            self._sim.load_state_from_bytes(node.state_bytes)
+            active_sim = self._sim
+
+        obs = active_sim.get_state_dict()
         if self._heartbeat_fn is not None:
             try:
                 self._heartbeat_fn(obs, {"phase": "mcts_expand", "depth": int(depth)})
             except Exception:
                 pass
 
+        term = _evaluate_terminal_outcome(obs)
+        if term is not None:
+            node.terminal_value = term
+            node.state_bytes = b""
+            node.state_sim = None
+            return float(term)
+
         try:
             legal_mask = get_legal_action_mask(obs)
         except Exception:
+            node.terminal_value = -1.0
             node.state_bytes = b""
-            return 0.0
+            node.state_sim = None
+            return -1.0
 
         if not legal_mask.any():
+            node.terminal_value = -1.0
             node.state_bytes = b""
-            return 0.0
+            node.state_sim = None
+            return -1.0
 
-        policy_logits, value = self._infer_policy_value()
+        policy_logits, value = self._infer_policy_value(active_sim)
         try:
             priors = masked_softmax(policy_logits, legal_mask)
         except Exception:
@@ -242,61 +366,23 @@ class NeuralMCTS:
                 alpha = float(self._dirichlet_alpha)
                 epsilon = float(self._dirichlet_epsilon)
                 if epsilon > 0.0 and alpha > 0.0:
-                    np_rng = np.random.default_rng(int(self._rng.randint(0, 2**32 - 1)))
-                    noise = np_rng.dirichlet([alpha] * int(legal.size)).astype(np.float32)
+                    noise = self._np_rng.dirichlet([alpha] * int(legal.size)).astype(np.float32)
                     priors[legal] = (1.0 - float(epsilon)) * priors[legal] + float(epsilon) * noise
                     s = float(priors.sum())
                     if s > 0.0:
                         priors = priors / s
 
-        for action in priors.nonzero()[0]:
+        # Lazy child creation: do NOT step simulator for unvisited children.
+        legal_actions = legal_mask.nonzero()[0]
+        for action in legal_actions:
             a = int(action)
             p = float(priors[a])
-            if p <= 0.0:
-                continue
-            self._sim.load_state_from_bytes(node.state_bytes)
-            try:
-                self._sim.step(a)
-            except Exception:
-                continue
-            child_bytes: bytes
-            try:
-                child_bytes = self._sim.save_state_to_bytes()
-            except Exception:
-                child_bytes = b""
-            node.children[a] = Node(state_bytes=child_bytes, prior_probability=p)
-
-        if not node.children:
-            legal = legal_mask.nonzero()[0]
-            ok_actions: list[int] = []
-            for action in legal:
-                a = int(action)
-                self._sim.load_state_from_bytes(node.state_bytes)
-                try:
-                    self._sim.step(a)
-                except Exception:
-                    continue
-                child_bytes: bytes
-                try:
-                    child_bytes = self._sim.save_state_to_bytes()
-                except Exception:
-                    child_bytes = b""
-                ok_actions.append(a)
-                node.children[a] = Node(state_bytes=child_bytes, prior_probability=1.0)
-
-            if not ok_actions:
-                node.state_bytes = b""
-                return 0.0
-
-            uniform = 1.0 / float(len(ok_actions))
-            for a in ok_actions:
-                node.children[a].prior_probability = uniform
+            node.children[a] = Node(state_bytes=None, prior_probability=p, state_sim=None)
 
         return float(value)
 
-    def _infer_policy_value(self) -> tuple[np.ndarray, float]:
-        self._buffers.fill(self._sim)
-        self._buffers_v2.fill(self._sim)
+    def _infer_policy_value(self, active_sim: Any) -> tuple[np.ndarray, float]:
+        self._state_buffers.fill(active_sim)
 
         if self._model is None:
             return np.zeros((ACTION_SPACE_SIZE,), dtype=np.float32), 0.0
@@ -306,66 +392,16 @@ class NeuralMCTS:
         except Exception:
             return np.zeros((ACTION_SPACE_SIZE,), dtype=np.float32), 0.0
 
-        global_feats = torch.from_numpy(self._buffers.global_feats).unsqueeze(0)
-        hand_ids = torch.from_numpy(self._buffers.hand_ids).unsqueeze(0)
-        hand_feats = torch.from_numpy(self._buffers.hand_feats).unsqueeze(0)
-        hand_mask = torch.from_numpy(self._buffers.hand_mask).unsqueeze(0)
-        monster_ids = torch.from_numpy(self._buffers.monster_ids).unsqueeze(0)
-        monster_feats = torch.from_numpy(self._buffers.monster_feats).unsqueeze(0)
-        monster_mask = torch.from_numpy(self._buffers.monster_mask).unsqueeze(0)
-
-        deck_ids = torch.from_numpy(self._buffers_v2.deck_ids).unsqueeze(0)
-        deck_feats = torch.from_numpy(self._buffers_v2.deck_feats).unsqueeze(0)
-        deck_mask = torch.from_numpy(self._buffers_v2.deck_mask).unsqueeze(0)
-        relic_ids = torch.from_numpy(self._buffers_v2.relic_ids).unsqueeze(0)
-        relic_feats = torch.from_numpy(self._buffers_v2.relic_feats).unsqueeze(0)
-        relic_mask = torch.from_numpy(self._buffers_v2.relic_mask).unsqueeze(0)
-        map_ids = torch.from_numpy(self._buffers_v2.map_ids).unsqueeze(0)
-        map_feats = torch.from_numpy(self._buffers_v2.map_feats).unsqueeze(0)
-        map_mask = torch.from_numpy(self._buffers_v2.map_mask).unsqueeze(0)
-
         try:
             model_device = next(self._model.parameters()).device
         except Exception:
             model_device = torch.device("cpu")
 
-        global_feats = global_feats.to(model_device)
-        hand_ids = hand_ids.to(model_device)
-        hand_feats = hand_feats.to(model_device)
-        hand_mask = hand_mask.to(model_device)
-        monster_ids = monster_ids.to(model_device)
-        monster_feats = monster_feats.to(model_device)
-        monster_mask = monster_mask.to(model_device)
-        deck_ids = deck_ids.to(model_device)
-        deck_feats = deck_feats.to(model_device)
-        deck_mask = deck_mask.to(model_device)
-        relic_ids = relic_ids.to(model_device)
-        relic_feats = relic_feats.to(model_device)
-        relic_mask = relic_mask.to(model_device)
-        map_ids = map_ids.to(model_device)
-        map_feats = map_feats.to(model_device)
-        map_mask = map_mask.to(model_device)
+        tensors = self._state_buffers.to_torch(model_device)
 
         self._model.eval()
         with torch.no_grad():
-            policy_logits_t, value_t = self._model(
-                global_feats=global_feats,
-                hand_ids=hand_ids,
-                hand_feats=hand_feats,
-                hand_mask=hand_mask,
-                monster_ids=monster_ids,
-                monster_feats=monster_feats,
-                monster_mask=monster_mask,
-                deck_ids=deck_ids,
-                deck_feats=deck_feats,
-                deck_mask=deck_mask,
-                relic_ids=relic_ids,
-                relic_feats=relic_feats,
-                relic_mask=relic_mask,
-                map_ids=map_ids,
-                map_feats=map_feats,
-                map_mask=map_mask,
-            )
+            policy_logits_t, value_t = self._model(**tensors)
 
         policy_logits = policy_logits_t.detach().cpu().numpy().reshape(-1).astype(np.float32)
         if policy_logits.shape != (ACTION_SPACE_SIZE,):

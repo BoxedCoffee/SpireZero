@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import random
-from collections import deque
 from dataclasses import dataclass
 
 import numpy as np
@@ -31,22 +30,33 @@ class Batch:
     is_mcts: object
     pi: object
     z: object
+    legal_mask: object | None = None
 
 
 class ReplayBuffer:
+    """O(1) insert, O(batch_size) uniform sampling ring-buffer."""
+
     def __init__(self, *, max_size: int = 10_000, seed: int = 0) -> None:
+        if int(max_size) <= 0:
+            raise ValueError("max_size must be > 0")
         self._rng = random.Random(int(seed))
-        self._data: deque[Transition] = deque(maxlen=int(max_size))
+        self._max_size = int(max_size)
+        self._data: list[Transition] = []
+        self._pos = 0
 
     def __len__(self) -> int:
         return len(self._data)
 
     def add(self, transition: Transition) -> None:
-        self._data.append(transition)
+        if len(self._data) < self._max_size:
+            self._data.append(transition)
+        else:
+            self._data[self._pos] = transition
+        self._pos = (self._pos + 1) % self._max_size
 
     def add_episode(self, episode: list[Transition]) -> None:
         for t in episode:
-            self._data.append(t)
+            self.add(t)
 
     def sample(self, batch_size: int) -> Batch:
         try:
@@ -56,10 +66,12 @@ class ReplayBuffer:
 
         if batch_size <= 0:
             raise ValueError("batch_size must be > 0")
-        if len(self._data) < batch_size:
+        n = len(self._data)
+        if n < batch_size:
             raise ValueError("not enough samples")
 
-        items = self._rng.sample(list(self._data), k=int(batch_size))
+        indices = self._rng.sample(range(n), k=int(batch_size))
+        items = [self._data[i] for i in indices]
 
         global_feats = np.stack([t.state_v1["global_feats"] for t in items]).astype(np.float32)
         hand_ids = np.stack([t.state_v1["hand_ids"] for t in items]).astype(np.int64)
@@ -87,6 +99,13 @@ class ReplayBuffer:
         if pi.shape != (batch_size, ACTION_SPACE_SIZE):
             raise ValueError("unexpected pi shape")
 
+        legal_masks = np.stack(
+            [
+                (t.legal_mask.astype(np.bool_) if t.legal_mask is not None else (t.pi > 0))
+                for t in items
+            ]
+        ).astype(np.bool_)
+
         z = np.asarray([[t.reward] for t in items], dtype=np.float32)
 
         return Batch(
@@ -109,4 +128,5 @@ class ReplayBuffer:
             is_mcts=torch.from_numpy(is_mcts),
             pi=torch.from_numpy(pi),
             z=torch.from_numpy(z),
+            legal_mask=torch.from_numpy(legal_masks),
         )

@@ -14,6 +14,7 @@ sys.path.insert(0, str(repo_root))
 import torch
 
 from spirezero.action_mask import DEFAULT_ACTION_SPACE_CONFIG, get_legal_action_mask
+from spirezero.checkpoint import load_checkpoint_compat
 from spirezero.lightspeed_env import LightspeedSimEnv
 from spirezero.network import PolicyValueNet
 
@@ -26,19 +27,15 @@ def _load_model(*, checkpoint_path: str, device: torch.device) -> tuple[PolicyVa
 
     p = pathlib.Path(checkpoint_path)
     if p.exists():
-        ckpt = torch.load(p, map_location=device)
-        if isinstance(ckpt, dict) and isinstance(ckpt.get("model_state"), dict):
-            model.load_state_dict(ckpt["model_state"], strict=False)
+        ckpt = load_checkpoint_compat(p, model=model, strict=False)
+        if isinstance(ckpt.get("model_state"), dict):
             if "episode" in ckpt:
                 step = int(ckpt["episode"])
-        elif isinstance(ckpt, dict) and isinstance(ckpt.get("model"), dict):
-            model.load_state_dict(ckpt["model"], strict=False)
+        elif isinstance(ckpt.get("model"), dict):
             if "version" in ckpt:
                 version = int(ckpt["version"])
             if "step" in ckpt:
                 step = int(ckpt["step"])
-        elif isinstance(ckpt, dict):
-            model.load_state_dict(ckpt, strict=False)
 
     model.eval()
     return model, version, step

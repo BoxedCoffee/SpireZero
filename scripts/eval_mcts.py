@@ -15,6 +15,7 @@ import torch
 import torch.multiprocessing as mp
 
 from spirezero.action_mask import get_legal_action_mask
+from spirezero.checkpoint import load_checkpoint_compat
 from spirezero.lightspeed_env import LightspeedSimEnv
 from spirezero.mcts import ACTION_SPACE_SIZE, NeuralMCTS
 from spirezero.network import PolicyValueNet
@@ -25,13 +26,7 @@ def _load_model(*, checkpoint_path: str, device: torch.device) -> PolicyValueNet
 
     p = pathlib.Path(checkpoint_path)
     if p.exists():
-        ckpt = torch.load(p, map_location=device, weights_only=False)
-        if isinstance(ckpt, dict) and isinstance(ckpt.get("model_state"), dict):
-            model.load_state_dict(ckpt["model_state"], strict=False)
-        elif isinstance(ckpt, dict) and isinstance(ckpt.get("model"), dict):
-            model.load_state_dict(ckpt["model"], strict=False)
-        elif isinstance(ckpt, dict):
-            model.load_state_dict(ckpt, strict=False)
+        load_checkpoint_compat(p, model=model, strict=False)
 
     model.eval()
     return model
@@ -84,14 +79,15 @@ def _episode_eval(
         in_combat = isinstance(obs.get("combat_state"), dict)
 
         action: int
+        supports_clone = callable(getattr(env._sim, "clone", None))
         root_bytes: bytes | None = None
-        if in_combat:
+        if in_combat and not supports_clone:
             try:
                 root_bytes = env._sim.save_state_to_bytes() if env._sim is not None else None
             except Exception:
                 root_bytes = None
 
-        if in_combat and root_bytes is not None:
+        if in_combat and (supports_clone or root_bytes is not None):
             mcts = NeuralMCTS(
                 sim=env._sim,
                 model=model,

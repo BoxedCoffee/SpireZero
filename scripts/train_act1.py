@@ -205,9 +205,8 @@ def _greedy_eval(
                     logits = torch.nan_to_num(logits, nan=0.0, posinf=10.0, neginf=-10.0)
                     mask_t = torch.from_numpy(legal_mask).to(device)
                     logits = logits.masked_fill(~mask_t, float("-inf"))
-                    probs = torch.softmax(logits, dim=-1)
-                    if torch.isfinite(probs).all() and float(probs.sum().item()) > 0.0:
-                        action = int(torch.multinomial(probs, 1).item())
+                    if torch.isfinite(logits[mask_t]).any():
+                        action = int(torch.argmax(logits, dim=-1).item())
                     else:
                         action = int(legal_indices[0])
 
@@ -257,7 +256,7 @@ def save_checkpoint(
         "model_state": model.state_dict(),
         "optimizer_state": optimizer.state_dict(),
         "ppo_step": learner.step,
-        "win_history": learner._win_history,
+        "win_history": list(learner._win_history),
         "win_rate": learner.win_rate,
         "episode": episode,
         "metrics": metrics,
@@ -281,8 +280,9 @@ def load_checkpoint(path: Path, model: torch.nn.Module, learner: PPOLearner) -> 
         except Exception as e:
             raise RuntimeError(f"Failed to load optimizer_state from checkpoint: {e}") from e
     learner.step = ckpt.get("ppo_step", 0)
-    learner._win_history = ckpt.get("win_history", [])
-    learner._win_rate = ckpt.get("win_rate", 0.0)
+    learner.set_win_history(ckpt.get("win_history", []))
+    if "win_rate" in ckpt and not learner._win_history:
+        learner._win_rate = float(ckpt.get("win_rate", 0.0))
     return ckpt
 
 
@@ -461,13 +461,7 @@ def _ppo_update_act1(
     """
     # Record outcomes for win-rate tracking
     for ep in episodes:
-        learner._win_history.append(1 if ep.act1_complete else 0)
-    if len(learner._win_history) > learner.cfg.win_rate_window:
-        learner._win_history = learner._win_history[-learner.cfg.win_rate_window:]
-    learner._win_rate = (
-        sum(learner._win_history) / len(learner._win_history)
-        if learner._win_history else 0.0
-    )
+        learner.record_outcome(bool(ep.act1_complete))
 
     # Compute GAE for each episode, assemble flat arrays
     all_transitions: list[Transition] = []

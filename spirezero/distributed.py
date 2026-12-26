@@ -2,10 +2,43 @@ from __future__ import annotations
 
 import dataclasses
 import collections
+import logging
 import queue
 import os
 import time
 from typing import Any
+
+logger = logging.getLogger(__name__)
+
+_ENGINE_DEBUG_ENV_KEYS = (
+    "STS_BRIDGE_DEBUG",
+    "STS_PARITY_DEBUG_SHUFFLE",
+    "STS_PARITY_DEBUG_CARD_RANDOM",
+    "STS_PARITY_DEBUG_DRAW_ORDER",
+    "STS_TRACE_SLIMED",
+    "STS_TRACE_AI",
+)
+
+
+def _suppress_engine_debug_env() -> None:
+    suppress = os.environ.get("STS_SUPPRESS_ENGINE_DEBUG", "1").strip().lower() not in {"0", "false", "no"}
+    if suppress:
+        for k in _ENGINE_DEBUG_ENV_KEYS:
+            os.environ.pop(k, None)
+
+
+def _dispose_env(old_env: Any) -> None:
+    sim = getattr(old_env, "_sim", None)
+    if sim is None:
+        return
+    for name in ("close", "shutdown", "terminate", "destroy"):
+        fn = getattr(sim, name, None)
+        if callable(fn):
+            try:
+                fn()
+            except Exception as exc:
+                logger.debug("Error disposing simulator via %s: %s", name, exc)
+            break
 
 
 def make_shared_state(model: Any) -> dict[str, Any]:
@@ -129,17 +162,7 @@ def _actor_worker_impl(
     from spirezero.self_play import play_episode
     from spirezero.self_play_mcts_combat import play_combat_episode
 
-    suppress_engine_debug = os.environ.get("STS_SUPPRESS_ENGINE_DEBUG", "1").strip().lower() not in {"0", "false", "no"}
-    if suppress_engine_debug:
-        for k in (
-            "STS_BRIDGE_DEBUG",
-            "STS_PARITY_DEBUG_SHUFFLE",
-            "STS_PARITY_DEBUG_CARD_RANDOM",
-            "STS_PARITY_DEBUG_DRAW_ORDER",
-            "STS_TRACE_SLIMED",
-            "STS_TRACE_AI",
-        ):
-            os.environ.pop(k, None)
+    _suppress_engine_debug_env()
 
     env = LightspeedSimEnv()
     local_net = PolicyValueNet()
@@ -162,19 +185,6 @@ def _actor_worker_impl(
         heartbeat = getattr(mcts_config, "heartbeat", None)
     except Exception:
         heartbeat = None
-
-    def _dispose_env(old_env: LightspeedSimEnv) -> None:
-        sim = getattr(old_env, "_sim", None)
-        if sim is None:
-            return
-        for name in ("close", "shutdown", "terminate", "destroy"):
-            fn = getattr(sim, name, None)
-            if callable(fn):
-                try:
-                    fn()
-                except Exception:
-                    pass
-                break
 
     def _hb_push(obs: dict[str, Any], step_idx: int) -> None:
         screen_type = str(obs.get("screen_type", "NONE")).upper()
@@ -290,21 +300,12 @@ def _split_actor_worker_impl(
     except Exception:
         pass
 
+    from spirezero.checkpoint import load_checkpoint_compat
     from spirezero.lightspeed_env import LightspeedSimEnv
-    from spirezero.network import PolicyValueNet, load_policy_value_net_state_dict
+    from spirezero.network import PolicyValueNet
     from spirezero.self_play import play_episode_split
 
-    suppress_engine_debug = os.environ.get("STS_SUPPRESS_ENGINE_DEBUG", "1").strip().lower() not in {"0", "false", "no"}
-    if suppress_engine_debug:
-        for k in (
-            "STS_BRIDGE_DEBUG",
-            "STS_PARITY_DEBUG_SHUFFLE",
-            "STS_PARITY_DEBUG_CARD_RANDOM",
-            "STS_PARITY_DEBUG_DRAW_ORDER",
-            "STS_TRACE_SLIMED",
-            "STS_TRACE_AI",
-        ):
-            os.environ.pop(k, None)
+    _suppress_engine_debug_env()
 
     env = LightspeedSimEnv()
 
@@ -317,16 +318,9 @@ def _split_actor_worker_impl(
     strategy_net.eval()
 
     try:
-        ckpt = torch.load(strategy_checkpoint_path, map_location="cpu", weights_only=False)
-        model_sd = None
-        if isinstance(ckpt, dict):
-            model_sd = ckpt.get("model")
-            if not isinstance(model_sd, dict):
-                model_sd = ckpt.get("model_state")
-        if isinstance(model_sd, dict):
-            load_policy_value_net_state_dict(strategy_net, model_sd, strict=False)
-    except Exception:
-        pass
+        load_checkpoint_compat(strategy_checkpoint_path, model=strategy_net, strict=False)
+    except Exception as exc:
+        logger.warning("[SplitActor %s] Failed to load strategy checkpoint %s: %s", actor_id, strategy_checkpoint_path, exc)
 
     local_version = -1
     episode_index = 0
@@ -347,19 +341,6 @@ def _split_actor_worker_impl(
         heartbeat = getattr(mcts_config, "heartbeat", None)
     except Exception:
         heartbeat = None
-
-    def _dispose_env(old_env: LightspeedSimEnv) -> None:
-        sim = getattr(old_env, "_sim", None)
-        if sim is None:
-            return
-        for name in ("close", "shutdown", "terminate", "destroy"):
-            fn = getattr(sim, name, None)
-            if callable(fn):
-                try:
-                    fn()
-                except Exception:
-                    pass
-                break
 
     def _hb_push(obs: dict[str, Any], step_idx: int) -> None:
         screen_type = str(obs.get("screen_type", "NONE")).upper()
@@ -465,6 +446,7 @@ def learner_worker(
     from torch.utils.tensorboard import SummaryWriter
 
     from spirezero.buffer import ReplayBuffer
+    from spirezero.checkpoint import load_checkpoint_compat
     from spirezero.learner import save_checkpoint, train_step
     from spirezero.network import PolicyValueNet
 
@@ -534,34 +516,34 @@ def learner_worker(
 
         p = pathlib.Path(checkpoint_path)
         if p.exists():
-            ckpt = torch.load(p, map_location="cpu")
-            if isinstance(ckpt, dict):
-                if isinstance(ckpt.get("model"), dict):
-                    model.load_state_dict(ckpt["model"], strict=False)
-                if load_optimizer_state and isinstance(ckpt.get("optimizer"), dict):
-                    try:
-                        optimizer.load_state_dict(ckpt["optimizer"])
-                    except Exception:
-                        pass
-                elif isinstance(ckpt.get("optimizer"), dict):
-                    print("[System] Loaded weights; skipping optimizer state")
-                for group in optimizer.param_groups:
-                    group["lr"] = float(lr)
+            ckpt = load_checkpoint_compat(
+                p,
+                model=model,
+                optimizer=optimizer if load_optimizer_state else None,
+                scheduler=scheduler if load_scheduler_state else None,
+                device=device,
+                strict=False,
+                lr_override=float(lr),
+            )
+            if not load_optimizer_state and (
+                isinstance(ckpt.get("optimizer"), dict) or isinstance(ckpt.get("optimizer_state"), dict)
+            ):
+                print("[System] Loaded weights; skipping optimizer state")
+            for group in optimizer.param_groups:
+                group["lr"] = float(lr)
+            if "version" in ckpt:
+                version_counter.value = int(ckpt["version"])
+            if "step" in ckpt:
+                try:
+                    step = int(ckpt["step"])
+                except Exception as exc:
+                    logger.warning("Invalid step in checkpoint %s: %s", p, exc)
 
-                if load_scheduler_state and scheduler is not None and isinstance(ckpt.get("scheduler"), dict):
-                    try:
-                        scheduler.load_state_dict(ckpt["scheduler"])
-                    except Exception:
-                        pass
-                if "version" in ckpt:
-                    version_counter.value = int(ckpt["version"])
-                if "step" in ckpt:
-                    try:
-                        step = int(ckpt["step"])
-                    except Exception:
-                        pass
-
-            copy_weights_to_shared(model, shared_state)
+            if lock is None:
+                copy_weights_to_shared(model, shared_state)
+            else:
+                with lock:
+                    copy_weights_to_shared(model, shared_state)
 
     buffer = ReplayBuffer(max_size=max_size, seed=0)
     last_publish = -1

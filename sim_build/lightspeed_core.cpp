@@ -1691,6 +1691,7 @@ public:
         bridge["battle_card_selected_idx"] = battle_card_selected_idx_;
         bridge["battle_card_confirm_up"] = battle_card_confirm_up_;
         bridge["battle_multi_bits"] = battle_multi_bits_;
+        bridge["cur_room"] = static_cast<int>(gc_.curRoom);
         snapshot["bridge"] = bridge;
 
         return py::bytes(snapshot.dump());
@@ -1723,7 +1724,13 @@ public:
         grid_confirm_up_ = false;
         grid_selected_idx_ = -1;
         grid_from_rest_ = false;
+        match_keep_first_idx_ = -1;
         campfire_proceed_pending_ = false;
+        neows_blessing_active_ = false;
+        neow_lament_remaining_ = 0;
+        battle_card_selected_idx_ = -1;
+        battle_card_confirm_up_ = false;
+        battle_multi_bits_ = 0;
     }
 
     void load_state_from_bytes(const py::bytes& snapshot_bytes) {
@@ -1758,6 +1765,40 @@ public:
         battle_card_selected_idx_ = bridge.value("battle_card_selected_idx", -1);
         battle_card_confirm_up_ = bridge.value("battle_card_confirm_up", false);
         battle_multi_bits_ = bridge.value("battle_multi_bits", 0);
+        if (bridge.contains("cur_room") && bridge["cur_room"].is_number_integer()) {
+            gc_.curRoom = static_cast<sts::Room>(bridge["cur_room"].get<int>());
+        }
+    }
+
+    std::unique_ptr<Simulator> clone() const {
+        auto out = std::unique_ptr<Simulator>(new Simulator(gc_));
+        if (gc_.map) {
+            // Deep-copy shared_ptr<Map> so act transitions (*map = ...) cannot alias parent state.
+            out->gc_.map = std::make_shared<sts::Map>(*gc_.map);
+        }
+        if (bc_) {
+            out->bc_ = std::make_unique<sts::BattleContext>(*bc_);
+        }
+        out->card_reward_open_ = card_reward_open_;
+        out->card_reward_group_idx_ = card_reward_group_idx_;
+        out->shop_open_ = shop_open_;
+        out->shop_initialized_ = shop_initialized_;
+        out->shop_card_rng_offset_ = shop_card_rng_offset_;
+        out->shop_card_rng_advance_ = shop_card_rng_advance_;
+        out->neow_talk_pending_ = neow_talk_pending_;
+        out->neow_leave_pending_ = neow_leave_pending_;
+        out->event_leave_pending_ = event_leave_pending_;
+        out->neows_blessing_active_ = neows_blessing_active_;
+        out->neow_lament_remaining_ = neow_lament_remaining_;
+        out->grid_confirm_up_ = grid_confirm_up_;
+        out->grid_selected_idx_ = grid_selected_idx_;
+        out->grid_from_rest_ = grid_from_rest_;
+        out->match_keep_first_idx_ = match_keep_first_idx_;
+        out->campfire_proceed_pending_ = campfire_proceed_pending_;
+        out->battle_card_selected_idx_ = battle_card_selected_idx_;
+        out->battle_card_confirm_up_ = battle_card_confirm_up_;
+        out->battle_multi_bits_ = battle_multi_bits_;
+        return out;
     }
 
     void write_card_reward_into(
@@ -2243,6 +2284,8 @@ private:
             a.execute(gc_);
         }
     }
+
+    explicit Simulator(const sts::GameContext& gc_copy) : gc_(gc_copy) {}
 
     sts::GameContext gc_;
     std::unique_ptr<sts::BattleContext> bc_;
@@ -3148,6 +3191,12 @@ public:
                 auto_resolve_neow
             ));
         }
+        idxs_.resize(sims_.size());
+        for (std::size_t i = 0; i < sims_.size(); ++i) {
+            idxs_[i] = i;
+        }
+        const char* par_env = std::getenv("STS_GROUP_PAR");
+        use_parallel_ = (par_env == nullptr) || (std::string(par_env) != "0");
     }
 
     std::size_t size() const {
@@ -3165,14 +3214,8 @@ public:
         const auto* act = static_cast<const int*>(act_buf.ptr);
 
         py::gil_scoped_release release;
-        const bool use_parallel = std::getenv("STS_GROUP_PAR") ? std::string(std::getenv("STS_GROUP_PAR")) != "0" : true;
-        std::vector<std::size_t> idxs(sims_.size());
-        for (std::size_t i = 0; i < sims_.size(); ++i) {
-            idxs[i] = i;
-        }
-
-        if (use_parallel) {
-            std::for_each(std::execution::par, idxs.begin(), idxs.end(), [&](std::size_t i) {
+        if (use_parallel_) {
+            std::for_each(std::execution::par, idxs_.begin(), idxs_.end(), [&](std::size_t i) {
                 try {
                     sims_[i]->step(act[i]);
                 } catch (...) {
@@ -3233,13 +3276,6 @@ public:
         const std::size_t cat_len = static_cast<std::size_t>(cat_buf.shape[1]);
 
         py::gil_scoped_release release;
-        const bool use_parallel = std::getenv("STS_GROUP_PAR") ? std::string(std::getenv("STS_GROUP_PAR")) != "0" : true;
-
-        std::vector<std::size_t> idxs(sims_.size());
-        for (std::size_t i = 0; i < sims_.size(); ++i) {
-            idxs[i] = i;
-        }
-
         auto worker = [&](std::size_t i) {
             try {
                 sims_[i]->step(act[i]);
@@ -3250,8 +3286,8 @@ public:
             sims_[i]->write_state_into_raw(row_scalar, 3, row_cat, cat_len);
         };
 
-        if (use_parallel) {
-            std::for_each(std::execution::par, idxs.begin(), idxs.end(), worker);
+        if (use_parallel_) {
+            std::for_each(std::execution::par, idxs_.begin(), idxs_.end(), worker);
         } else {
             for (std::size_t i = 0; i < sims_.size(); ++i) {
                 worker(i);
@@ -3261,6 +3297,8 @@ public:
 
 private:
     std::vector<std::unique_ptr<Simulator>> sims_;
+    std::vector<std::size_t> idxs_;
+    bool use_parallel_ = true;
 };
 
 PYBIND11_MODULE(lightspeed_core, m) {
@@ -3290,6 +3328,7 @@ PYBIND11_MODULE(lightspeed_core, m) {
         .def("load_combat_state", &Simulator::load_combat_state, py::arg("snapshot_json"))
         .def("save_state_to_bytes", &Simulator::save_state_to_bytes)
         .def("load_state_from_bytes", &Simulator::load_state_from_bytes, py::arg("snapshot_bytes"))
+        .def("clone", &Simulator::clone)
         .def(
             "write_card_reward_into",
             &Simulator::write_card_reward_into,

@@ -1,3 +1,7 @@
 numpy>=1.26
+torch>=2.1
+tensorboard>=2.15
+pybind11>=2.10
+psutil>=5.9
 pytest>=8.0
 pytest-asyncio>=0.23
